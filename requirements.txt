@@ -13,3 +13,6 @@ pyodbc==5.2.0
 azure-identity==1.23.0
 duckdb==1.5.6
 pyarrow==25.0.1
+# Optional — required only when DETECTOR_ROUTE=1 (RF-DETR site detector).
+# Apache 2.0 sizes only: nano/small/medium/large. Install: pip install rfdetr>=1.6
+# rfdetr>=1.6

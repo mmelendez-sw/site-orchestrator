@@ -132,6 +132,8 @@ DETAIL_COLUMNS: tuple[str, ...] = (
     "sf_update_status",
     "sf_update_error",
     "error",
+    "detector_score",
+    "detector_band",
 )
 
 CANDIDATE_COLUMNS: tuple[str, ...] = (

@@ -1164,6 +1164,8 @@ _CLASSIFIED_FIELDS = (
     ("escalation_model", "escalation_model"),
     ("asset_box_2d", "asset_box_2d"),
     ("asset_view", "asset_view"),
+    ("detector_score", "detector_score"),
+    ("detector_band", "detector_band"),
 )
 # Fields copied only from a fresh classify (not a cluster-reuse copy).
 _FRESH_CLASSIFIED_FIELDS = (
@@ -1994,6 +1996,11 @@ def run_enrichment(
             classify = classify_fn or classify_site_imagery
         else:
             classify = None if db_only else (classify_fn or classify_site_imagery)
+        if classify is not None and env_flag("DETECTOR_ROUTE"):
+            from enrichment.naip_classify import saved_nearmap_chip_dirs
+            from enrichment.routed_classify import make_routed_classify_fn
+
+            classify = make_routed_classify_fn(classify, saved_nearmap_chip_dirs())
 
     sql_state: dict[str, Any] = {"conn": sql_connection, "cursor": None}
     sink: SiteSink | None = None
