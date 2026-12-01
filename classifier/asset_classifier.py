@@ -1029,7 +1029,13 @@ def confirm_rooftop_cell_with_claude(
         )
 
     if gemini_box and gemini_view and claude_view and site != "tower":
-        same_view = (
+        # IoU comparison only makes sense within the same image space. When
+        # Gemini boxed a Nearmap oblique but Claude localised from a street-level
+        # photo (which reports a compass name like "North" that substring-matches
+        # the oblique label), boxes are in different coordinate systems and IoU
+        # is 0.00 by definition — skip the gate so the street-level confirm stands.
+        cross_view = asset_view_is_nearmap_oblique(gemini_view) and not asset_view_is_nearmap_oblique(claude_view)
+        same_view = not cross_view and (
             gemini_view.lower() in claude_view.lower()
             or claude_view.lower() in gemini_view.lower()
         )
