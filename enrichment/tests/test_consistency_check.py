@@ -115,5 +115,70 @@ class ConsistencyCheckTests(unittest.TestCase):
         self.assertEqual((out, calls), ({"consistency_check": "skipped_no_chips"}, []))
 
 
+class SecondPassAgreesTests(unittest.TestCase):
+    """Unit tests for the _second_pass_agrees bypass logic."""
+
+    def _first(self, **overrides):
+        base = {
+            "site_type": "tower",
+            "dual_model_resolution": "gemini_strong_solo",
+            "cell_equipment": True,
+            "cell_equipment_confidence": 0.90,
+        }
+        return {**base, **overrides}
+
+    def test_gemini_strong_solo_tower_high_conf_bypasses(self):
+        # Canonical case: Gemini-solo stealth/steeple tower at high conf —
+        # second-pass veto should be skipped.
+        result = pipeline._second_pass_agrees(
+            self._first(), {"site_type": "tower", "cell_equipment": False}, {"bucket": "other"}
+        )
+        self.assertTrue(result)
+
+    def test_claimed_site_keep_gemini_also_bypasses(self):
+        result = pipeline._second_pass_agrees(
+            self._first(dual_model_resolution="claimed_site_keep_gemini"),
+            {"site_type": "tower", "cell_equipment": False},
+            {"bucket": "other"},
+        )
+        self.assertTrue(result)
+
+    def test_bypass_requires_confidence_at_or_above_threshold(self):
+        # conf=0.84 is below the 0.85 floor — normal logic applies and
+        # second says no gear, so it's a disagree.
+        result = pipeline._second_pass_agrees(
+            self._first(cell_equipment_confidence=0.84),
+            {"site_type": "tower", "cell_equipment": False},
+            {"bucket": "other"},
+        )
+        self.assertFalse(result)
+
+    def test_bypass_requires_cell_equipment_true(self):
+        result = pipeline._second_pass_agrees(
+            self._first(cell_equipment=False),
+            {"site_type": "tower", "cell_equipment": False},
+            {"bucket": "other"},
+        )
+        self.assertFalse(result)
+
+    def test_bypass_does_not_fire_for_rooftop(self):
+        # Only towers get the bypass; rooftop gemini_strong_solo still vets.
+        result = pipeline._second_pass_agrees(
+            self._first(site_type="rooftop"),
+            {"site_type": "rooftop", "cell_equipment": False},
+            {"bucket": "other"},
+        )
+        self.assertFalse(result)
+
+    def test_bypass_does_not_fire_for_agree_crop_resolution(self):
+        # agree_crop is a dual-model result — not in the bypass set.
+        result = pipeline._second_pass_agrees(
+            self._first(dual_model_resolution="agree_crop"),
+            {"site_type": "tower", "cell_equipment": False},
+            {"bucket": "other"},
+        )
+        self.assertFalse(result)
+
+
 if __name__ == "__main__":
     unittest.main()

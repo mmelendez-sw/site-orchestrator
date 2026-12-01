@@ -1317,6 +1317,22 @@ def _second_pass_agrees(
 
     A second confirm with a different Salesforce Site_Type is a disagreement.
     """
+    # High-conf Gemini-solo tower confirms skip the second-pass veto.
+    # The stripped-down consistency re-pass on cached chips (no box-repair,
+    # no crops) routinely misses the gear the full classify run detected,
+    # producing false consistency_disagree holdouts for stealth towers,
+    # steeples, flagpoles and similar concealed-antenna sites.
+    if (
+        str(first.get("site_type") or "").strip().lower() == "tower"
+        and str(first.get("dual_model_resolution") or "").strip()
+        in {"gemini_strong_solo", "claimed_site_keep_gemini"}
+        and first.get("cell_equipment") is True
+    ):
+        try:
+            if float(first.get("cell_equipment_confidence") or 0) >= 0.85:
+                return True
+        except (TypeError, ValueError):
+            pass
     if again.get("bucket") == BUCKET_POTENTIAL_UPDATE:
         second_type = str(again.get("update_site_type") or "")
         return not second_type or not first_type or second_type == first_type
