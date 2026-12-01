@@ -28,6 +28,11 @@ from envutil import env_float
 _MB = 1024 * 1024
 
 
+def prior_nearmap_bytes() -> int:
+    """NEARMAP_PRIOR_USE_MB converted to bytes (spend outside the in-process ledger)."""
+    return int(env_float("NEARMAP_PRIOR_USE_MB", 0) * _MB)
+
+
 def _int(value: Any) -> int:
     try:
         return max(0, int(float(value)))
@@ -62,7 +67,7 @@ def budget_report(*, month: str | None = None, root: Path | None = None) -> dict
     ]
     legacy_bytes = sum(_int(rec.get("bytes")) for rec in usage if metrics.is_legacy_usage_row(rec))
     purchase_bytes = sum(_int(rec.get("bytes")) for rec in purchases)
-    prior_bytes = int(env_float("NEARMAP_PRIOR_USE_MB", 0) * _MB)
+    prior_bytes = prior_nearmap_bytes()
     limit_mb = env_float("NEARMAP_MONTHLY_BUDGET_MB", 1500)
     soft_pct = env_float("NEARMAP_BUDGET_SOFT_PCT", 90)
     limit_bytes = int(limit_mb * _MB) if limit_mb > 0 else 0

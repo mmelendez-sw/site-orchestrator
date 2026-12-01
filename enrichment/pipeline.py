@@ -106,6 +106,7 @@ from enrichment.mssql import (
     registry_density_bulk,
 )
 from enrichment.naip_classify import classify_site_imagery
+from enrichment.budget import prior_nearmap_bytes
 from enrichment.outputs import (
     CANDIDATE_COLUMNS,
     DETAIL_COLUMNS,
@@ -1970,7 +1971,7 @@ def run_enrichment(
     # Ledger bytes this month, plus Nearmap use the ledger cannot see
     # (NEARMAP_PRIOR_USE_MB: spend before metering shipped or outside ICEMAN).
     imagery.BUDGET.seed(
-        month_to_date_nearmap_bytes() + int(env_float("NEARMAP_PRIOR_USE_MB", 0) * 1024 * 1024)
+        month_to_date_nearmap_bytes() + prior_nearmap_bytes()
     )
     # Tag shared-ledger purchase rows with this run (budget CLI groups by run).
     imagery.BUDGET.run_id = run_dir.name

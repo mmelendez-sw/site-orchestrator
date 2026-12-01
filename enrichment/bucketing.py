@@ -156,6 +156,7 @@ STREET_HEDGE_CUES: tuple[str, ...] = (
     "could be",
 )
 STREET_CONFIRM_MIN_CELL_CONF = env_float("STREET_CONFIRM_MIN_CELL_CONF", 0.85)
+STREET_CONFIRM_MAX_AGE_YEARS = env_float("STREET_CONFIRM_MAX_AGE_YEARS", 5.0)
 
 
 def _street_photo_year(view: str) -> int | None:
@@ -170,7 +171,7 @@ def _street_confirm_source(classified: dict[str, Any]) -> str | None:
     on a street-level view, Claude must have boxed the gear itself
     (``agree_localize``, not a yes/no on Gemini's crop), cell confidence must
     reach 0.9 with unhedged evidence, and the photo must be at most
-    STREET_CONFIRM_MAX_AGE_YEARS (default 5) old.
+    STREET_CONFIRM_MAX_AGE_YEARS (default 5.0) old.
     """
     if not supplemental_can_confirm():
         return None
@@ -185,8 +186,7 @@ def _street_confirm_source(classified: dict[str, Any]) -> str | None:
     if has_any(text, HEDGE_CUES) or has_any(text, STREET_HEDGE_CUES):
         return None
     year = _street_photo_year(view)
-    max_age = env_float("STREET_CONFIRM_MAX_AGE_YEARS", 5.0)
-    if year is None or date.today().year - year > max_age:
+    if year is None or date.today().year - year > STREET_CONFIRM_MAX_AGE_YEARS:
         return None
     if "mapillary" in view.lower():
         return "mapillary"
