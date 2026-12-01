@@ -184,6 +184,12 @@ MIN_IMAGERY_ONLY_SITE_CONFIDENCE = env_float("MIN_IMAGERY_ONLY_SITE_CONFIDENCE",
 MIN_IMAGERY_ONLY_SITE_CONFIDENCE_AGREE = env_float("MIN_IMAGERY_ONLY_SITE_CONFIDENCE_AGREE", 0.65)
 MIN_IMAGERY_ONLY_CELL_CONFIDENCE = env_float("MIN_IMAGERY_ONLY_CELL_CONFIDENCE", 0.80)
 
+# Lowered cell-confidence floor when Gemini+Claude hard-agree AND a bounding
+# box was drawn on an oblique view.  Spatial corroboration from two independent
+# models converging on the same crop location justifies accepting a blurrier
+# confidence read than the default 0.75 bar.
+MIN_ROOFTOP_CELL_CONF_AGREE_BOX = env_float("MIN_ROOFTOP_CELL_CONF_AGREE_BOX", 0.65)
+
 # Skip dual-model for towers when Gemini site_confidence is at/above this.
 # Must match classifier.asset_classifier.GEMINI_SOLO_CELL_CONF default.
 GEMINI_TOWER_SKIP_CLAUDE_CONF = env_float("GEMINI_SOLO_CELL_CONF", 0.85)

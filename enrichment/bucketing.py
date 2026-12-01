@@ -35,6 +35,7 @@ from enrichment.constants import (
     MIN_IMAGERY_ONLY_CELL_CONFIDENCE,
     MIN_IMAGERY_ONLY_SITE_CONFIDENCE,
     MIN_IMAGERY_ONLY_SITE_CONFIDENCE_AGREE,
+    MIN_ROOFTOP_CELL_CONF_AGREE_BOX,
     MIN_ROOFTOP_CELL_CONFIDENCE,
     MIN_UPDATE_CONFIDENCE,
     ROOFTOP_CERTAIN_CONF,
@@ -608,6 +609,10 @@ def bucket_classification(
                 cell_min = MIN_IMAGERY_ONLY_CELL_CONFIDENCE
             else:
                 cell_min = MIN_ROOFTOP_CELL_CONFIDENCE
+            # Both models converged on the same crop location (hard-agree) AND
+            # drew a box: spatial corroboration justifies a lower floor.
+            if _dual_model_hard_agree(classified) and _has_asset_box(classified):
+                cell_min = min(cell_min, MIN_ROOFTOP_CELL_CONF_AGREE_BOX)
             if not _rooftop_cell_confidence_ok(classified, minimum=cell_min):
                 return _holdout(BUCKET_ROOFTOP, "rooftop_low_cell_confidence", classified)
             if not _cell_gear_kind_ok(classified):
