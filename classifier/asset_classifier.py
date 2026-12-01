@@ -126,7 +126,7 @@ NAIP_AGE_HIGH_CONF_OVERRIDE = env_float("NAIP_AGE_HIGH_CONF_OVERRIDE", 0.85)
 GEMINI_MODEL = env_str("GEMINI_MODEL", "gemini-3-flash-preview")
 # Cheap NAIP screen; promote to GEMINI_MODEL for tower/rooftop/unclear/weak other.
 GEMINI_SCREEN_MODEL = env_str("GEMINI_SCREEN_MODEL", "gemini-3.5-flash-lite")
-# Gemini 3.x thinking_level: NAIP screen LOW; Nearmap/confirm MEDIUM.
+# Gemini 3.x thinking_level: NAIP screen MINIMAL; Nearmap/confirm MEDIUM.
 _THINKING_LEVELS = frozenset({"MINIMAL", "LOW", "MEDIUM", "HIGH"})
 
 
@@ -136,7 +136,7 @@ def _parse_thinking_level(raw: str | None, default: str) -> str:
 
 
 GEMINI_SCREEN_THINKING_LEVEL = _parse_thinking_level(
-    os.environ.get("GEMINI_SCREEN_THINKING_LEVEL"), "LOW"
+    os.environ.get("GEMINI_SCREEN_THINKING_LEVEL"), "MINIMAL"
 )
 GEMINI_THINKING_LEVEL = _parse_thinking_level(
     os.environ.get("GEMINI_THINKING_LEVEL"), "MEDIUM"

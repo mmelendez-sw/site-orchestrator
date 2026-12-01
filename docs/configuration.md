@@ -64,6 +64,9 @@ no inline default (the code decides what absence means); see the file.
 | `DENSITY_SUBURBAN_MAX` | `12` | enrichment/constants.py |
 | `DEQUEUE_HOLDOUTS` | computed | enrichment/__main__.py |
 | `DETAIL_ZOOM_CROP` | off | enrichment/naip_classify.py |
+| `DETECTOR_MODEL_PATH` | unset | enrichment/detector_route.py |
+| `DETECTOR_MODEL_SIZE` | `medium` | enrichment/detector_route.py |
+| `DETECTOR_ROUTE` | off | enrichment/pipeline.py |
 | `DISPUTE_EXTRA_OBLIQUES` | on | enrichment/naip_classify.py |
 | `DUPLICATE_FLAG_FIELD` | `Potential_Duplicate__c` | enrichment/sf_ops.py |
 | `FCC_SOURCE` | `comprehensive` | enrichment/mssql.py |
@@ -117,6 +120,7 @@ no inline default (the code decides what absence means); see the file.
 | `MIN_IMAGERY_ONLY_CELL_CONFIDENCE` | `0.8` | enrichment/constants.py |
 | `MIN_IMAGERY_ONLY_SITE_CONFIDENCE` | `0.7` | enrichment/constants.py |
 | `MIN_IMAGERY_ONLY_SITE_CONFIDENCE_AGREE` | `0.65` | enrichment/constants.py |
+| `MIN_ROOFTOP_CELL_CONF_AGREE_BOX` | `0.65` | enrichment/constants.py |
 | `MODEL_IMAGE_MAX_PX` | `768` | classifier/views.py |
 | `MODEL_MAX_OBLIQUES` | `2` | classifier/views.py |
 | `MODEL_MAX_STREET_VIEWS` | `3` | classifier/views.py |
