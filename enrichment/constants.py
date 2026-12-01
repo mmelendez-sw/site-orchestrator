@@ -191,8 +191,13 @@ MIN_IMAGERY_ONLY_CELL_CONFIDENCE = env_float("MIN_IMAGERY_ONLY_CELL_CONFIDENCE",
 MIN_ROOFTOP_CELL_CONF_AGREE_BOX = env_float("MIN_ROOFTOP_CELL_CONF_AGREE_BOX", 0.65)
 
 # Skip dual-model for towers when Gemini site_confidence is at/above this.
-# Must match classifier.asset_classifier.GEMINI_SOLO_CELL_CONF default.
-GEMINI_TOWER_SKIP_CLAUDE_CONF = env_float("GEMINI_SOLO_CELL_CONF", 0.85)
+# Shares the GEMINI_SOLO_CELL_CONF env var with the classifier so both sides
+# stay in sync when the threshold is tuned. Set GEMINI_SOLO_CELL_CONF in .env.
+GEMINI_SOLO_CELL_CONF = env_float("GEMINI_SOLO_CELL_CONF", 0.85)
+GEMINI_TOWER_SKIP_CLAUDE_CONF = GEMINI_SOLO_CELL_CONF  # alias used in bucketing
+
+# Gemini-solo tower cell-gear confidence must also clear this to skip Claude.
+GEMINI_TOWER_LOCK_CELL_CONF = env_float("GEMINI_TOWER_LOCK_CELL_CONF", 0.80)
 
 # Full Nearmap other/unclear lock (second pack / KPI). Keep above Gemini solo.
 NEARMAP_EMPTY_LOCK_CONF = env_float("NEARMAP_EMPTY_LOCK_CONF", 0.90)

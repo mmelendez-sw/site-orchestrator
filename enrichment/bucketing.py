@@ -27,6 +27,7 @@ from enrichment.constants import (
     BUCKET_SKIP,
     CELL_GEAR_KINDS,
     DISCERNIBLE_CELL_GEAR_KINDS,
+    GEMINI_TOWER_LOCK_CELL_CONF,
     GEMINI_TOWER_SKIP_CLAUDE_CONF,
     MATCH_SOURCE_COMPETITOR,
     MATCH_SOURCE_NONE,
@@ -154,7 +155,7 @@ STREET_HEDGE_CUES: tuple[str, ...] = (
     "suggest",
     "could be",
 )
-STREET_CONFIRM_MIN_CELL_CONF = 0.9
+STREET_CONFIRM_MIN_CELL_CONF = env_float("STREET_CONFIRM_MIN_CELL_CONF", 0.85)
 
 
 def _street_photo_year(view: str) -> int | None:
@@ -306,7 +307,7 @@ def _tower_gemini_high_conf_ok(classified: dict[str, Any]) -> bool:
         return False
     # Gear confidence too (a billboard pole at site 0.9 / cell 0.7 passed before).
     cell_raw = classified.get("cell_equipment_confidence")
-    if cell_raw not in (None, "") and not _confidence_ok(cell_raw, env_float("GEMINI_TOWER_LOCK_CELL_CONF", 0.80)):
+    if cell_raw not in (None, "") and not _confidence_ok(cell_raw, GEMINI_TOWER_LOCK_CELL_CONF):
         return False
     resolution = str(classified.get("dual_model_resolution") or "").strip().lower()
     return resolution in {"", "gemini_strong_solo"}

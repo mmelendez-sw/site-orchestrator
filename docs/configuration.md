@@ -47,7 +47,7 @@ no inline default (the code decides what absence means); see the file.
 | `CHIP_SIZE_M` | `300` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `CLASSIFY_WORKERS` | `10` | enrichment/pipeline.py |
 | `CLAUDE_CROP_MODEL` | `claude-haiku-4-5-20251001` | classifier/asset_classifier.py |
-| `CLAUDE_ESCALATE_MIN_SITE_CONF` | `0.6` | classifier/asset_classifier.py |
+| `CLAUDE_ESCALATE_MIN_SITE_CONF` | `0.6` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `CLAUDE_ESCALATION_MODEL` | `claude-sonnet-4-6` | classifier/asset_classifier.py |
 | `CLAUDE_MODELS` | computed | classifier/llm.py |
 | `CLAUDE_RPM` | `50` | classifier/llm.py |
@@ -64,6 +64,9 @@ no inline default (the code decides what absence means); see the file.
 | `DENSITY_SUBURBAN_MAX` | `12` | enrichment/constants.py |
 | `DEQUEUE_HOLDOUTS` | computed | enrichment/__main__.py |
 | `DETAIL_ZOOM_CROP` | off | enrichment/naip_classify.py |
+| `DETECTOR_HIGH_SCORE` | `0.6` | enrichment/detector_route.py |
+| `DETECTOR_INFER_THOLD` | `0.25` | enrichment/detector_route.py |
+| `DETECTOR_LOW_SCORE` | `0.2` | enrichment/detector_route.py |
 | `DETECTOR_MODEL_PATH` | unset | enrichment/detector_route.py |
 | `DETECTOR_MODEL_SIZE` | `medium` | enrichment/detector_route.py |
 | `DETECTOR_ROUTE` | off | enrichment/pipeline.py |
@@ -78,7 +81,7 @@ no inline default (the code decides what absence means); see the file.
 | `FOOTPRINT_SNAP_MAX_M` | `60.0` | enrichment/footprints.py |
 | `FORCE_ROOF_SCOUT` | off | enrichment/naip_classify.py |
 | `GEMINI_API_KEY` | unset | enrichment/naip_classify.py, enrichment/registry_checks.py |
-| `GEMINI_CLAUDE_BOX_IOU` | `0.2` | classifier/asset_classifier.py |
+| `GEMINI_CLAUDE_BOX_IOU` | `0.2` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `GEMINI_FALLBACK_AFTER` | `2` | classifier/asset_classifier.py |
 | `GEMINI_FALLBACK_COOLDOWN_S` | `300` | classifier/asset_classifier.py |
 | `GEMINI_FALLBACK_MODEL` | unset | classifier/asset_classifier.py |
@@ -90,11 +93,11 @@ no inline default (the code decides what absence means); see the file.
 | `GEMINI_RPM` | `120` | classifier/llm.py |
 | `GEMINI_SCREEN_MODEL` | `gemini-3.5-flash-lite` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `GEMINI_SCREEN_THINKING_LEVEL` | unset | classifier/asset_classifier.py, enrichment/naip_classify.py |
-| `GEMINI_SOFT_KEEP_CELL_CONF` | `0.85` | classifier/asset_classifier.py |
+| `GEMINI_SOFT_KEEP_CELL_CONF` | `0.85` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `GEMINI_SOLO_CELL_CONF` | `0.85` | classifier/asset_classifier.py, enrichment/constants.py, enrichment/naip_classify.py |
 | `GEMINI_THINKING_BUDGET` | unset | classifier/asset_classifier.py |
 | `GEMINI_THINKING_LEVEL` | unset | classifier/asset_classifier.py, enrichment/naip_classify.py |
-| `GEMINI_TOWER_LOCK_CELL_CONF` | `0.8` | classifier/asset_classifier.py, enrichment/bucketing.py |
+| `GEMINI_TOWER_LOCK_CELL_CONF` | `0.8` | classifier/asset_classifier.py, enrichment/constants.py, enrichment/naip_classify.py |
 | `GEOCODE_ADDRESS` | on | enrichment/geo.py |
 | `GEOCODE_BATCH_SIZE` | `1000` | enrichment/geo.py |
 | `GEOCODE_BATCH_TIMEOUT_S` | `300` | enrichment/geo.py |
@@ -130,7 +133,7 @@ no inline default (the code decides what absence means); see the file.
 | `NAIP_MAX_AGE_YEARS` | `2` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `NAIP_ONLY` | off | classifier/asset_classifier.py, enrichment/naip_classify.py, enrichment/pipeline.py |
 | `NAIP_ROOFTOP_SKIP` | off | classifier/asset_classifier.py |
-| `NAIP_WIDE_CHIP_M` | `500` | classifier/asset_classifier.py |
+| `NAIP_WIDE_CHIP_M` | `500` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `NEARMAP_ALWAYS` | off | classifier/asset_classifier.py |
 | `NEARMAP_API_KEY` | unset | classifier/imagery.py |
 | `NEARMAP_BUDGET_REFRESH_S` | `5` | classifier/imagery.py |
@@ -195,7 +198,7 @@ no inline default (the code decides what absence means); see the file.
 | `RERUN_SITES_FROM` | unset | enrichment/__main__.py |
 | `RERUN_SKIP_APPLIED` | on | enrichment/__main__.py |
 | `REUSE_CHIPS_FROM` | unset | enrichment/__main__.py |
-| `ROOFTOP_CELL_CONF_MIN` | `0.75` | classifier/asset_classifier.py |
+| `ROOFTOP_CELL_CONF_MIN` | `0.75` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `ROOFTOP_CERTAIN_CONF` | `0.95` | enrichment/constants.py |
 | `ROOFTOP_CROP_CONFIRM` | on | classifier/asset_classifier.py |
 | `ROOFTOP_CROP_STRICT` | off | classifier/asset_classifier.py |
@@ -221,6 +224,7 @@ no inline default (the code decides what absence means); see the file.
 | `STAGES` | unset | enrichment/__main__.py |
 | `STATES` | unset | enrichment/__main__.py, enrichment/metrics.py |
 | `STREET_CONFIRM_MAX_AGE_YEARS` | `5.0` | classifier/sources/mapillary.py, enrichment/bucketing.py |
+| `STREET_CONFIRM_MIN_CELL_CONF` | `0.85` | enrichment/bucketing.py |
 | `SUPPLEMENTAL_CAN_CONFIRM` | on | classifier/views.py |
 | `SUPPLEMENTAL_IMAGERY` | `mapillary` | classifier/sources/registry.py |
 | `SUPPLEMENTAL_TIMEOUT_S` | `15.0` | classifier/sources/base.py |
@@ -228,8 +232,8 @@ no inline default (the code decides what absence means); see the file.
 | `SWAP_BRIDGE` | unset | enrichment/reconcile_swaps.py |
 | `SWAP_LIMIT` | unset | enrichment/reconcile_swaps.py |
 | `SWAP_REPS` | unset | enrichment/reconcile_swaps.py |
-| `TIER_CONF_HIGH` | `0.75` | classifier/asset_classifier.py |
-| `TIER_CONF_MEDIUM` | `0.6` | classifier/asset_classifier.py |
+| `TIER_CONF_HIGH` | `0.75` | classifier/asset_classifier.py, enrichment/naip_classify.py |
+| `TIER_CONF_MEDIUM` | `0.6` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `TOWER_ONLY` | off | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `ULS_RADIUS_M` | `150` | enrichment/signals/uls.py |
 | `ULS_STRONG_M` | `30` | enrichment/signals/__init__.py |

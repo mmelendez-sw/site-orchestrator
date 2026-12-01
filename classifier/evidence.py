@@ -87,6 +87,21 @@ STEALTH_MAST_WRITE_CUES: tuple[str, ...] = (
     "antenna bay",
 )
 
+HVAC_CUES: tuple[str, ...] = (
+    "hvac",
+    "condenser",
+    "air handler",
+    "air handling",
+    "cooling tower",
+    "mechanical unit",
+    "rooftop unit",
+    "air conditioning",
+    "chiller",
+    " ahu",
+    "mechanical penthouse",
+    "mechanical room",
+)
+
 HEDGE_CUES: tuple[str, ...] = (
     "likely",
     "probably",
@@ -95,6 +110,8 @@ HEDGE_CUES: tuple[str, ...] = (
     "may be",
     "might be",
     "appears to",
+    "appears consistent",
+    "appears to be",
     "seem to",
     "cannot confirm",
     "can't confirm",

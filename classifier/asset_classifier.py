@@ -31,6 +31,7 @@ from PIL import Image
 
 from classifier import imagery, llm
 from classifier.evidence import (
+    HVAC_CUES,
     SPECULATIVE_STEALTH_CUES,
     evidence_text,
     has_any,
@@ -425,7 +426,10 @@ def gate_weak_rooftop_cell_claim(res: dict) -> dict:
     prior = str(res.get("cell_equipment_evidence") or "").strip()
     reason_bits = []
     if not has_cues:
-        reason_bits.append("no telecom cues")
+        if has_any(evidence, HVAC_CUES):
+            reason_bits.append("hvac-only evidence")
+        else:
+            reason_bits.append("no telecom cues")
     if not oblique_box and not vert_box:
         reason_bits.append("no usable Nearmap box")
     elif vert_box and conf < 0.85:

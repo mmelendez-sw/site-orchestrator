@@ -248,6 +248,28 @@ shaded parapets, or when it sits next to HVAC. In oblique views, inspect sunlit 
 AND shaded roof edges, corners, and mechanical zones before calling false. \
 Top-down-only HVAC clusters must never be called cellular by themselves — but \
 HVAC next to panel antennas is still cell_equipment=true.
+HVAC visual signatures (NEVER cell equipment on their own): \
+Condenser units — squat, identical, square/rectangular metal boxes in a \
+symmetric grid on the roof deck with fan grilles on top; from above they look \
+like a uniform field of dark squares or rectangles. \
+Air handling units (AHUs) — large enclosed rectangular boxes of uniform height \
+grouped near a mechanical penthouse. \
+Cooling towers — round or rectangular louvered towers for water circulation. \
+Mechanical penthouses — enclosed rooftop rooms with HVAC louvers/vents; they \
+are NOT equipment shelters unless sector panels or mast mounts are visible \
+OUTSIDE the penthouse walls. \
+How to tell cell from HVAC: sector panels are thin vertical rectangles \
+(~2 m tall, ~0.3 m wide) mounted on a pole or frame at parapet/roof-edge \
+height, typically in clusters of 3 at 120° spacing. If the objects you see \
+are squat, symmetric, fan-grilled, and arranged in a uniform grid across the \
+roof deck — they are HVAC condensers. Set cell_equipment false.
+In Nearmap oblique views, HVAC units at parapet edges appear as large boxy \
+cubic or cylindrical units (often white or grey) with circular fan grilles on \
+top — they sit flat on the roof deck. Sector panel antennas are thin flat \
+vertical rectangles (typically dark grey, 60–200 cm tall) mounted at an angle \
+on angular steel frames at parapet edges or on short poles, with cable runs \
+visible below. When only large boxy mechanical units are visible at the \
+parapet with no thin vertical panels or angular frames, cell_equipment is false.
 
 Also set cell_gear_kind to exactly one of:
 sector_panel | facade_mount | microwave | rru | parapet_mast | none | unclear
@@ -371,9 +393,12 @@ vacant-lot margins, and tree clusters:
 - A monopalm/monopine (too-tall straight palm/pine with a regular crown, \
 cabinets or antenna bulge) or a canister/flagpole shroud — not a natural tree
 
-Do NOT flip to true for HVAC condensers, vents, pipes, skylights, drains, \
-rows of identical mechanical units, or ordinary street palms. Prefer null \
-over true when ambiguous.
+Do NOT flip to true for rooftop HVAC: condenser unit grids, air handling \
+units, cooling towers, or mechanical penthouses. These are present on nearly \
+every large commercial rooftop and do NOT become cellular equipment because \
+the site is claimed. Only flip to true when you can identify sector panels, \
+facade mounts, microwave dishes, RRUs, or a parapet mast — not merely \
+"equipment on the roof". Prefer null over true when ambiguous.
 
 Return the same JSON schema. If any clear cellular equipment or disguised \
 mast is visible, set cell_equipment true and explain which view shows it.
@@ -400,7 +425,10 @@ equipment anywhere in the views (not only a prior crop)?
 
 If cell_equipment=true you MUST draw your own tight asset_box_2d on the Nearmap \
 oblique where the gear is clearest, and set asset_view to that exact view label. \
-Never box HVAC alone. Do not vote false merely because a prior crop was too \
+Never box HVAC alone. HVAC condensers (squat square units in a grid), air \
+handlers (large enclosed boxes), and mechanical penthouses are present on \
+nearly every commercial rooftop — their presence alone is never evidence of \
+cellular equipment. Do not vote false merely because a prior crop was too \
 tight — search the full obliques. Prefer null over false when unsure.
 Return the same JSON schema.
 """

@@ -129,12 +129,19 @@ class StreetConfirmGateTests(unittest.TestCase):
             "hedged": _street_rooftop(cell_equipment_evidence=(
                 "vertical ribbed elements consistent with sector panel mounts")),
             "old": _street_rooftop(asset_view=old_photo),
-            "weak": _street_rooftop(cell_equipment_confidence=0.85),
+            "weak": _street_rooftop(cell_equipment_confidence=0.84),  # below 0.85 floor
         }
         with patch.dict(os.environ, {"SUPPLEMENTAL_CAN_CONFIRM": "1"}):
             for name, res in cases.items():
                 self.assertIsNone(_street_confirm_source(res), name)
                 self.assertNotEqual(self._bucket(res)["bucket"], "potential_update", name)
+
+    def test_street_confirm_accepts_at_new_floor(self):
+        # STREET_CONFIRM_MIN_CELL_CONF lowered to 0.85; conf=0.85 should now confirm.
+        with patch.dict(os.environ, {"SUPPLEMENTAL_CAN_CONFIRM": "1",
+                                      "STREET_CONFIRM_MIN_CELL_CONF": "0.85"}):
+            self.assertEqual(_street_confirm_source(_street_rooftop(cell_equipment_confidence=0.85)),
+                             "mapillary")
 
     def test_street_tower_skips_gemini_solo_lock(self):
         tower = _street_rooftop(site_type="tower", tower_subtype="monopole",

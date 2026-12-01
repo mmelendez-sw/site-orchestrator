@@ -21,6 +21,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from envutil import env_float
+
 logger = logging.getLogger(__name__)
 
 _model_lock = threading.Lock()
@@ -36,13 +38,6 @@ _ALLOWED_SIZES = {
 
 _OBLIQUE_SUFFIXES = ("north", "east", "south", "west")
 _ALL_NEARMAP_SUFFIXES = ("vert", "north", "east", "south", "west")
-
-
-def _env_float(name: str, default: float) -> float:
-    try:
-        return float(os.environ.get(name, default))
-    except (TypeError, ValueError):
-        return default
 
 
 def detector_checkpoint() -> Path | None:
@@ -136,9 +131,9 @@ def route(
 
     chip_dir is the directory containing the winning chips (None when no_chips).
     """
-    _high = high_score if high_score is not None else _env_float("DETECTOR_HIGH_SCORE", 0.60)
-    _low = low_score if low_score is not None else _env_float("DETECTOR_LOW_SCORE", 0.20)
-    _thold = infer_threshold if infer_threshold is not None else _env_float("DETECTOR_INFER_THOLD", 0.25)
+    _high = high_score if high_score is not None else env_float("DETECTOR_HIGH_SCORE", 0.60)
+    _low = low_score if low_score is not None else env_float("DETECTOR_LOW_SCORE", 0.20)
+    _thold = infer_threshold if infer_threshold is not None else env_float("DETECTOR_INFER_THOLD", 0.25)
     _size = model_size or os.environ.get("DETECTOR_MODEL_SIZE", "medium").strip()
     _ckpt = checkpoint or detector_checkpoint()
 
