@@ -146,7 +146,7 @@ no inline default (the code decides what absence means); see the file.
 | `NEARMAP_MONTHLY_BUDGET_MB` | `1500` | classifier/imagery.py, enrichment/budget.py |
 | `NEARMAP_OBLIQUE_VIEWS` | `North,East` | classifier/imagery.py |
 | `NEARMAP_OBLIQUE_ZOOM` | `20` | classifier/imagery.py |
-| `NEARMAP_PRIOR_USE_MB` | `0` | enrichment/budget.py, enrichment/lanes.py, enrichment/pipeline.py |
+| `NEARMAP_PRIOR_USE_MB` | `0` | enrichment/budget.py, enrichment/lanes.py |
 | `NEARMAP_SCOUT_ZOOM` | `19` | classifier/imagery.py |
 | `NEARMAP_STAGGER_OBLIQUES` | on | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `NEARMAP_TIERED` | on | classifier/asset_classifier.py, enrichment/naip_classify.py |

@@ -273,6 +273,20 @@ parapet with no thin vertical panels or angular frames, cell_equipment is false.
 
 Also set cell_gear_kind to exactly one of:
 sector_panel | facade_mount | microwave | rru | parapet_mast | none | unclear
+- sector_panel: flat vertical rectangular antenna (~60–200 cm tall, ~30 cm wide) \
+mounted on a pole, frame, or sector arm at the parapet or roof corner — typically \
+3 at 120° spacing. The most common rooftop cell gear.
+- facade_mount: sector panel or antenna mounted flush against a building wall or \
+the vertical face of a parapet/penthouse — not on a mast extending above the roof.
+- microwave: round or oval concave dish (backhaul link), often paired with sector \
+panels; pointed at another tower in the distance.
+- rru: Remote Radio Unit — small rectangular radio box (~30×15×7 cm), grey or \
+white, typically clamped directly behind a sector panel or on the same mast; \
+may appear as a small rectangular bump on the same frame as the panels.
+- parapet_mast: short vertical mast or pole (1–3 m) anchored on top of the \
+parapet wall, rising just above the roof edge; in oblique views it appears as a \
+thin vertical rod at the building lip, often with small omnidirectional or \
+directional antennas at the top.
 Use none when cell_equipment is false; unclear only when you cannot tell.
 
 Field meanings: site_evidence and cell_equipment_evidence are one short \
@@ -320,6 +334,18 @@ plus asset_view. Otherwise set both to null.
 
 TASK 3 - cell_equipment: is cellular equipment visible on the located tower?
 true | false | null
+TRUE only when cellular/telecom hardware is visible, for example:
+- Sector panel arrays or antenna racks at mid-height on the pole or tower legs \
+  (flat vertical rectangles, often grouped in 3 at ~120° spacing)
+- Microwave backhaul dishes (round or oval concave dishes on the mast)
+- RRUs (Remote Radio Units) clamped behind panels or on the same frame
+- Side-arm mounts or antenna brackets visible on the mast
+- For stealth masts: visible antenna slots in a canister shroud, panel bulge \
+  through faux fronds, or equipment cabinets / fenced compound at the base
+- Cable bundles or jumper cables running up the mast to antenna arrays
+FALSE when the structure is a bare pole, water tower, silo, or smokestack with \
+no telecom arrays or dish mounts visible. null when image quality or angle \
+prevents a confident assessment.
 
 Field meanings: site_evidence and cell_equipment_evidence are one short \
 sentence each, citing the specific cues used.

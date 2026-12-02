@@ -44,6 +44,7 @@ from enrichment.bucketing import (
     naip_rooftop_confirm_decision,
     verified_source_for_match,
 )
+from enrichment.budget import prior_nearmap_bytes
 from enrichment.coerce import to_float
 from enrichment.connectx_audit import (
     query_connectx_audit_sites,
@@ -106,7 +107,6 @@ from enrichment.mssql import (
     registry_density_bulk,
 )
 from enrichment.naip_classify import classify_site_imagery
-from enrichment.budget import prior_nearmap_bytes
 from enrichment.outputs import (
     CANDIDATE_COLUMNS,
     DETAIL_COLUMNS,
