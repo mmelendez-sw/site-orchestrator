@@ -570,6 +570,15 @@ def _classify_site_imagery(
             saved_pack, reuse_saved, library_reuse = pack, True, True
             if verbose:
                 progress.step(f"saved Nearmap ({len(pack['nearmap_views'])} views) from {source}")
+        elif env_flag("SAVED_CHIPS_ONLY"):
+            if verbose:
+                progress.warn("no saved chips — skip (SAVED_CHIPS_ONLY=1)")
+            return {
+                "site_type": "no_imagery",
+                "error": "no_saved_chips",
+                "lat": lat,
+                "lon": lon,
+            }
     skip_nearmap_fetch = skip_paid_imagery or reuse_saved
     if reuse_saved and not library_reuse:
         saved_pack = load_saved_chip_pack(reuse_dirs, site_id)

@@ -206,6 +206,7 @@ no inline default (the code decides what absence means); see the file.
 | `ROOFTOP_HOST_OFFSET_M` | `15` | enrichment/constants.py |
 | `RUN_DIR` | unset | enrichment/__main__.py |
 | `SAME_STRUCTURE_M` | `10` | enrichment/constants.py |
+| `SAVED_CHIPS_ONLY` | off | enrichment/naip_classify.py |
 | `SAVED_NEARMAP_CHIPS` | on | enrichment/naip_classify.py |
 | `SCREEN_IMAGE_MAX_PX` | `768` | classifier/views.py |
 | `SF_DOMAIN` | `login` | salesforce/sf_client.py |

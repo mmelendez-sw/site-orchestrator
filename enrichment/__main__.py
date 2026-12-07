@@ -29,6 +29,8 @@ AUDIT_UNQUALIFY_OWNER=<User Id> owns no-asset sites (default: the pool).
 AUDIT_HOLDOUT_OWNER=<User Id> replaces the unqualify step: no-asset and
 inconclusive sites get LLM_Holdout__c=true and that OwnerId only.
 SAVED_NEARMAP_CHIPS=1 classifies on Nearmap chips an earlier run bought.
+SAVED_CHIPS_ONLY=1 (requires SAVED_NEARMAP_CHIPS=1) skips sites with no cached
+chips instead of falling back to a live Nearmap fetch — zero new imagery spend.
 LLM_CLASSIFIED=1/0 filters the audit queue (unset = either).
 Set DB_ONLY=1 to skip all imagery. Unique FCC/TowerSource hits ≤25 m
 (or the nearest structure ≤10 m from the pin, DB_ONLY_ON_STRUCTURE_M) write Site_Type, coords and LLM_Classified=true (no
