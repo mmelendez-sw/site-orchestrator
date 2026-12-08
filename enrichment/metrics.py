@@ -445,6 +445,7 @@ KPI_METRIC_KEYS: tuple[str, ...] = (
     "claude_sites",
     "nearmap_mb",
     "nearmap_mb_per_enriched",
+    "nearmap_cache_hits",
 )
 
 
@@ -461,6 +462,12 @@ def format_metric_value(key: str, value: Any) -> str:
 
 # Terminal labels. Keep JSON/SQL keys (nearmap_sites / claude_sites) stable;
 # those counts are spend (imagery/model ran), not successful applies.
+#
+# nearmap_new_tile_mb: bytes received from the Nearmap API for non-cached tiles
+# only (cached tiles are free re-reads from disk and do not appear here).
+# This is the pipeline's own measurement — it may differ from Nearmap's billing
+# dashboard due to timing lag, HTTP compression, or their billing granularity.
+# Always use the Nearmap dashboard as the authoritative billing source.
 METRIC_DISPLAY_NAMES: dict[str, str] = {
     "unique_sites": "sites_processed",
     "written_sites": "sites_enriched",
@@ -469,8 +476,9 @@ METRIC_DISPLAY_NAMES: dict[str, str] = {
     "rooftop_write_rate": "rooftop_share (of enriched)",
     "db_match_rate": "db_match_share (of enriched, no imagery/AI)",
     "db_skip_sf_writes": "db_matched_writes",
-    "nearmap_mb": "nearmap_mb_billed",
-    "nearmap_mb_per_enriched": "nearmap_mb_per_enriched_site",
+    "nearmap_mb": "nearmap_new_tile_mb",
+    "nearmap_mb_per_enriched": "nearmap_new_tile_mb_per_enriched_site",
+    "nearmap_cache_hits": "nearmap_cache_tile_hits",
     "nearmap_sites": "nearmap_imagery_ran",
     "claude_sites": "claude_ai_ran",
 }
@@ -579,11 +587,15 @@ def _month_of(rec: dict[str, Any]) -> str:
 
 
 def record_nearmap_usage(run_id: str, row: dict[str, Any]) -> None:
-    """Append one site's billed Nearmap bytes (every run, dry runs included).
+    """Append one site's Nearmap API bytes to the usage ledger (every run, dry runs included).
 
-    The same bytes were already logged purchase by purchase in
-    ``nearmap_purchases.jsonl`` (see ``classifier.imagery.NearmapBudget``),
-    so the row is flagged ``in_purchases_ledger``.
+    ``nearmap_bytes`` contains only bytes received for *new* (non-cached) tiles;
+    cached tile hits are excluded.  The same bytes were already logged purchase
+    by purchase in ``nearmap_purchases.jsonl`` (see
+    ``classifier.imagery.NearmapBudget``), so the row is flagged
+    ``in_purchases_ledger``.  This figure is the pipeline's own measurement and
+    may differ from Nearmap's billing dashboard — always treat the dashboard as
+    authoritative for billing purposes.
     """
     nbytes = _int_or_zero(row.get("nearmap_bytes"))
     if not nbytes:

@@ -495,7 +495,16 @@ NEARMAP_DETAIL_CHIP_M = env_float("NEARMAP_DETAIL_CHIP_M", 50)
 
 
 class NearmapMeter:
-    """Per-site Nearmap spend: billed bytes/tiles, cache hits, by purpose."""
+    """Per-site Nearmap API usage tracker.
+
+    ``bytes`` / ``nearmap_bytes`` counts raw bytes received from the Nearmap
+    API for *new* (non-cached) tiles only.  Tiles served from the local disk
+    cache are counted separately in ``cache_hits`` and contribute zero bytes
+    here.  This figure is the pipeline's own measurement; it may differ from
+    Nearmap's billing dashboard due to timing lag, HTTP compression, or
+    per-tile billing granularity on their side — always treat the Nearmap
+    dashboard as the authoritative billing source.
+    """
 
     def __init__(self, site_id: str | None = None) -> None:
         self.site_id = site_id
