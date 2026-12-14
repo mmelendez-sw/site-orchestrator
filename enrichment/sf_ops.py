@@ -738,8 +738,10 @@ def _format_apply_result(
         label = f"{dry_prefix} (not written)" if dry_run else "SF written"
         return f"{label} | duplicate rule hit | Potential_Duplicate=true (queue flags unchanged)"
     if is_attempt_only_payload(payload):
+        afield = attempted_field()
+        attempt = payload.get(afield, "—") if afield else "—"
         label = f"{dry_prefix} (not written)" if dry_run else "SF attempt"
-        return f"{label} | attempt date only (queue flags unchanged)"
+        return f"{label} | attempt date only (queue flags unchanged) | attempted={attempt}"
     if payload.get("Stage__c") == "Unqualified":
         label = f"{dry_prefix} (not written)" if dry_run else "SF written"
         return (
@@ -758,8 +760,14 @@ def _format_apply_result(
     lat = payload.get("Site_Latitude__c")
     lng = payload.get("Site_Longitude__c")
     coords = f"{lat}, {lng}" if lat is not None and lng is not None else "coords unchanged"
+    classified = payload.get("LLM_Classified__c")
+    holdout = payload.get("LLM_Holdout__c")
+    afield = attempted_field()
+    attempt = payload.get(afield, "—") if afield else "—"
+    cls_str = f" | LLM_Classified={str(classified).lower()}" if classified is not None else ""
+    hld_str = f" | LLM_Holdout={str(holdout).lower()}" if holdout is not None else ""
     label = f"{dry_prefix} (not written)" if dry_run else "SF written"
-    return f"{label} | verified={verified} | type={site_type} | {coords}"
+    return f"{label}{cls_str}{hld_str} | verified={verified} | type={site_type} | {coords} | attempted={attempt}"
 
 
 # ---------------------------- sObject Collections ---------------------------
