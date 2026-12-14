@@ -33,8 +33,8 @@ SAVED_CHIPS_ONLY=1 (requires SAVED_NEARMAP_CHIPS=1) skips sites with no cached
 chips instead of falling back to a live Nearmap fetch — zero new imagery spend.
 LLM_CLASSIFIED=1/0 filters the audit queue (unset = either).
 Set DB_ONLY=1 to skip all imagery. Unique FCC/TowerSource hits ≤25 m
-(or the nearest structure ≤10 m from the pin, DB_ONLY_ON_STRUCTURE_M) write Site_Type, coords and LLM_Classified=true (no
-LLM_Holdout). A site that already has a Site_Type keeps it and its pin; the
+(or the nearest structure ≤10 m from the pin, DB_ONLY_ON_STRUCTURE_M) write Site_Type, coords
+and LLM_Classified=true (no LLM_Holdout). A site that already has a Site_Type keeps it and its pin; the
 hit only marks it verified. Misses get only LLM_Last_Attempted_Date__c, so
 they stay in the imagery queue. Near misses are listed in review_queue.csv. Default DB-only stages: New/Unreviewed,
 Enhanced/Unreviewed, Outreach, Outreach - Verified, Marketing (any owner).
@@ -162,7 +162,7 @@ def skip_ids_from_specs(specs: list[str] | None) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
-def main() -> int:
+def main() -> int:  # noqa: C901
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     for name in (
         "httpx",

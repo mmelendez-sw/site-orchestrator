@@ -437,7 +437,7 @@ def fetch_detail_views(
     return [(f"{base}, zoom-21 close-up", img)]
 
 
-def _classify_site_imagery(
+def _classify_site_imagery(  # noqa: C901
     *,
     site_id: str,
     lat: float,

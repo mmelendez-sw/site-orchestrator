@@ -392,7 +392,7 @@ class OfflineAuditRunTests(unittest.TestCase):
         self.assertEqual(steeple["audit_reason"], "possible_stealth_host")
         self.assertEqual(steeple["sf_update_status"], "skipped")
 
-        written = {record_id: payload for record_id, payload in sf.sf.Site__c.calls}
+        written = dict(sf.sf.Site__c.calls)
         self.assertEqual(set(written), {REAL_ID, EMPTY_ID})
         self.assertEqual(written[REAL_ID]["Site_Type__c"], "Rooftop")
         self.assertNotIn("OwnerId", written[REAL_ID])

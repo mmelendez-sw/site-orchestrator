@@ -22,13 +22,13 @@ ON = {"LLM_ATTEMPTED_FIELD": FIELD}
 
 
 def _collect(rows, **overrides):
-    kwargs = dict(
-        dequeue_holdouts=True,
-        db_only=False,
-        confirm_rooftop=False,
-        confirm_existing=False,
-        connectx_audit=False,
-    )
+    kwargs = {
+        "dequeue_holdouts": True,
+        "db_only": False,
+        "confirm_rooftop": False,
+        "confirm_existing": False,
+        "connectx_audit": False,
+    }
     kwargs.update(overrides)
     return _collect_apply_rows(rows, **kwargs)
 

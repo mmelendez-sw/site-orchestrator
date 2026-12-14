@@ -78,7 +78,7 @@ class RateLimiterTests(unittest.TestCase):
         class Resp:
             text = '{"site_type": "other", "site_confidence": 0.9}'
 
-        class Unavailable(Exception):
+        class UnavailableError(Exception):
             code = 503  # google.genai errors carry the HTTP status as .code
 
         class Models:
@@ -87,7 +87,7 @@ class RateLimiterTests(unittest.TestCase):
             def generate_content(self, **_kwargs):
                 Models.calls += 1
                 if Models.calls <= 5:
-                    raise Unavailable("503 UNAVAILABLE. high demand")
+                    raise UnavailableError("503 UNAVAILABLE. high demand")
                 return Resp()
 
         class Client:
@@ -193,7 +193,7 @@ class NearmapSpendTests(unittest.TestCase):
         calls: list[str] = []
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
             os.environ, {"SITE_ORCHESTRATOR_DATA": tmp, "NEARMAP_API_KEY": "x"}
-        ), patch.object(imagery, "_nearmap_get", side_effect=self._fake_get(calls)),                 patch.object(imagery, "nearmap_point_coverage", return_value=(True, "2026-05-01")),                 patch.object(imagery, "BUDGET", imagery.NearmapBudget(0, 90)):
+        ), patch.object(imagery, "_nearmap_get", side_effect=self._fake_get(calls)),                 patch.object(imagery, "nearmap_point_coverage", return_value=(True, "2026-05-01")),                 patch.object(imagery, "BUDGET", imagery.NearmapBudget(0, 90)):  # noqa: E501
             with imagery.nearmap_meter() as first:
                 imagery.fetch_nearmap_views(43.0, -89.0, views=["Vert"])
             with imagery.nearmap_meter() as again:
@@ -224,7 +224,7 @@ class NearmapSpendTests(unittest.TestCase):
         full.seed(2 * 1024 * 1024)
         with patch.dict(os.environ, {"NEARMAP_API_KEY": "x"}), patch.object(
             imagery, "BUDGET", full
-        ), patch.object(imagery, "nearmap_point_coverage", return_value=(True, "d")),                 patch.object(imagery, "_nearmap_get") as get:
+        ), patch.object(imagery, "nearmap_point_coverage", return_value=(True, "d")),                 patch.object(imagery, "_nearmap_get") as get:  # noqa: E501
             with imagery.nearmap_meter() as meter:
                 views, _date = imagery.fetch_nearmap_views(43.0, -89.0)
         self.assertEqual(views, {})
@@ -246,7 +246,7 @@ class StaggeredObliqueTests(unittest.TestCase):
             return dict(reply) if not kw.get("screen") else {
                 "site_type": "rooftop", "site_confidence": 0.8}
 
-        with patch.object(ac, "fetch_nearmap_views", side_effect=fake_nearmap),                 patch.object(ac, "_classify_pass", side_effect=fake_pass),                 patch.object(ac, "NEARMAP_API_KEY", "x"),                 patch.object(ac, "NEARMAP_STAGGER_OBLIQUES", True),                 patch.object(ac, "OBLIQUE_VIEWS", ["North", "East"]):
+        with patch.object(ac, "fetch_nearmap_views", side_effect=fake_nearmap),                 patch.object(ac, "_classify_pass", side_effect=fake_pass),                 patch.object(ac, "NEARMAP_API_KEY", "x"),                 patch.object(ac, "NEARMAP_STAGGER_OBLIQUES", True),                 patch.object(ac, "OBLIQUE_VIEWS", ["North", "East"]):  # noqa: E501
             res, nm_views, _d, tier, _v = ac.classify_with_tiers(
                 43.0, -89.0, Image.new("RGB", (64, 64)), "gemini", {}, "p", "high",
                 lambda nm: [(k, v) for k, v in nm.items()],
@@ -282,7 +282,7 @@ class StaggeredObliqueTests(unittest.TestCase):
                 return {"site_type": "rooftop", "site_confidence": 0.8}
             return dict(locked if any(label == "South" for label, _img in views) else open_call)
 
-        with patch.object(ac, "fetch_nearmap_views", side_effect=fake_nearmap),                 patch.object(ac, "_classify_pass", side_effect=fake_pass),                 patch.object(ac, "NEARMAP_API_KEY", "x"),                 patch.object(ac, "NEARMAP_STAGGER_OBLIQUES", True),                 patch.object(ac, "OBLIQUE_VIEWS", ["North", "East", "South", "West"]):
+        with patch.object(ac, "fetch_nearmap_views", side_effect=fake_nearmap),                 patch.object(ac, "_classify_pass", side_effect=fake_pass),                 patch.object(ac, "NEARMAP_API_KEY", "x"),                 patch.object(ac, "NEARMAP_STAGGER_OBLIQUES", True),                 patch.object(ac, "OBLIQUE_VIEWS", ["North", "East", "South", "West"]):  # noqa: E501
             _res, views, _d, _tier, _v = ac.classify_with_tiers(
                 43.0, -89.0, Image.new("RGB", (64, 64)), "gemini", {}, "p", "high",
                 lambda nm: [(k, v) for k, v in nm.items()],

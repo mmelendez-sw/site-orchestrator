@@ -489,7 +489,7 @@ def imagery_bucket(classified_or_row: dict[str, Any]) -> str:
     return "naip"
 
 
-def bucket_classification(
+def bucket_classification(  # noqa: C901
     *,
     match_source: str,
     classified: dict[str, Any],

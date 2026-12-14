@@ -170,8 +170,8 @@ def map_site_type_for_upload(
     if permit_hint:
         return permit_hint
 
-    if raw_site_type in {value.lower() for value in _ALL_SF_SITE_TYPES()}:
-        for sf_value in _ALL_SF_SITE_TYPES():
+    if raw_site_type in {value.lower() for value in _all_sf_site_types()}:
+        for sf_value in _all_sf_site_types():
             if sf_value.lower() == raw_site_type:
                 return sf_value
     return ""
@@ -210,7 +210,7 @@ def specific_site_type_from_db_asset_type(value: Any) -> str | None:
         return None
     if text.upper() in FCC_STRUCTURE_TYPE_TO_SF:
         return FCC_STRUCTURE_TYPE_TO_SF[text.upper()]
-    known = {item.lower(): item for item in _ALL_SF_SITE_TYPES()}
+    known = {item.lower(): item for item in _all_sf_site_types()}
     if text.lower() in known:
         return known[text.lower()]
     subtype = normalize_tower_subtype(text)
@@ -242,6 +242,6 @@ def site_type_from_db_asset_type(value: Any) -> str:
     return specific_site_type_from_db_asset_type(value) or "Self Support / Lattice Tower"
 
 
-def _ALL_SF_SITE_TYPES() -> tuple[str, ...]:
+def _all_sf_site_types() -> tuple[str, ...]:
     values = set(SITE_TYPE_TO_SF.values()) | set(TOWER_SUBTYPE_TO_SF.values())
     return tuple(sorted(values))

@@ -104,7 +104,7 @@ def _fetch_census_oneline(text: str) -> dict[str, Any] | None:
         json.JSONDecodeError,
     ) as exc:
         logger.info("Census geocode skipped: %s", exc)
-        raise _GeocodeUnavailable(str(exc)) from exc
+        raise _GeocodeUnavailableError(str(exc)) from exc
     if not isinstance(payload, dict):
         return None
     return parse_census_geocode_payload(payload)
@@ -125,7 +125,7 @@ def geocode_census(address: str) -> dict[str, Any] | None:
         return value
     try:
         result = _fetch_census_oneline(text)
-    except _GeocodeUnavailable:
+    except _GeocodeUnavailableError:
         return None
     cache.put(text, result)
     return result
@@ -134,7 +134,7 @@ def geocode_census(address: str) -> dict[str, Any] | None:
 # ------------------------------ geocode cache -------------------------------
 
 
-class _GeocodeUnavailable(Exception):
+class _GeocodeUnavailableError(Exception):
     """Census could not be reached (do not cache as a no-match)."""
 
 

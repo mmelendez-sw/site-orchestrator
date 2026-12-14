@@ -160,8 +160,8 @@ class EnvTests(unittest.TestCase):
     }
 
     def _env(self, extra=None, **kw):
-        args = dict(ids=["A", "B"], run_dir=Path("runs/r1"), batch_size=75, workers=4,
-                    gemini_rpm=12, claude_rpm=10, extra=extra or {})
+        args = {"ids": ["A", "B"], "run_dir": Path("runs/r1"), "batch_size": 75, "workers": 4,
+                "gemini_rpm": 12, "claude_rpm": 10, "extra": extra or {}}
         args.update(kw)
         return build_batch_env(self.PARENT, **args)
 

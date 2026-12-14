@@ -49,7 +49,7 @@ def enabled_sources() -> list[str]:
     raw = env_str("SUPPLEMENTAL_IMAGERY", "mapillary")
     if not raw or raw.lower() in _DISABLED_VALUES:
         return []
-    return _filter([part for part in raw.split(",")])
+    return _filter(raw.split(","))
 
 
 def _save_chip(chip_dir: Path, site_id: str, source: str, n: int, view: SupplementalView) -> None:

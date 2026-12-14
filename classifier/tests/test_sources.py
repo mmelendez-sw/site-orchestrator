@@ -306,7 +306,7 @@ class MapillaryTests(SourcesTestCase):
             self.assertEqual(first.source, "mapillary")
             self.assertEqual(first.captured, "2024-06-01")
             self.assertEqual(first.label,
-                             "Street-level photo (Mapillary 2024-06, camera 30 m S of site, facing N toward site, cropped toward site)")
+                             "Street-level photo (Mapillary 2024-06, camera 30 m S of site, facing N toward site, cropped toward site)")  # noqa: E501
             self.assertEqual(first.meta["distance_m"], 30.0)
             for view in views:
                 self.assertIn("Street-level", view.label)

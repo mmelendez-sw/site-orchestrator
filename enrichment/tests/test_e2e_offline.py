@@ -142,7 +142,7 @@ class _EmptySql:
         description = []
 
         def execute(self, *_a, **_k):
-            self.description = [("ID",)] if "fcctowerdata" in " ".join(_a[0].split()).lower() else [("operator_site_identifier",)]
+            self.description = [("ID",)] if "fcctowerdata" in " ".join(_a[0].split()).lower() else [("operator_site_identifier",)]  # noqa: E501
 
         def fetchall(self):
             return []

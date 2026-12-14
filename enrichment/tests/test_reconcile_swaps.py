@@ -118,7 +118,7 @@ class LiveCheckTests(unittest.TestCase):
         sf.sites["L_INACTIVE"] = {"OwnerId": POOL, "Stage__c": "Unqualified"}
         stock = [Stock(i, "CO") for i in ("S_OK", "S_TAKEN", "S_WORKED")]
         kept_losses, kept_stock, notes = filter_live(sf, losses, stock, POOL)
-        self.assertEqual([l.lost_id for l in kept_losses], ["L_OK"])
+        self.assertEqual([sw.lost_id for sw in kept_losses], ["L_OK"])
         self.assertEqual([s.site_id for s in kept_stock], ["S_OK"])
         self.assertEqual(len(notes), 5)
 
