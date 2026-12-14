@@ -364,7 +364,7 @@ def lookup_bulk(
     """
     keys = [str(k) for k in points]
     if _table_missing:
-        return {k: None for k in keys}
+        return dict.fromkeys(keys)
     radius = ULS_RADIUS_M if radius_m is None else float(radius_m)
     size = max(1, int(chunk_size or ULS_BULK_CHUNK))
     items = [(str(k), float(v[0]), float(v[1])) for k, v in points.items()]
@@ -376,7 +376,7 @@ def lookup_bulk(
         except Exception as exc:
             if _is_missing_table(exc):
                 _mark_missing(exc)
-                return {k: None for k in keys}
+                return dict.fromkeys(keys)
             raise
         for key, lat, lon in chunk:
             out[key] = summarize(lat, lon, grouped.get(key, []), radius_m=radius)

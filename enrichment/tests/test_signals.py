@@ -468,7 +468,7 @@ class StrengthAndEnvTests(_Base):
     def test_disabled_returns_blank_row(self):
         with mock.patch.dict(os.environ, {"SIGNALS": "0"}):
             row = signals.collect_signals(40.0, -75.0, cursor=FakeCursor())
-        self.assertEqual(row, {k: "" for k in signals.SIGNAL_COLUMNS})
+        self.assertEqual(row, dict.fromkeys(signals.SIGNAL_COLUMNS, ""))
 
 
 class CollectTests(_Base):
@@ -503,7 +503,7 @@ class CollectTests(_Base):
                 self.assertLogs("enrichment.signals", level="WARNING") as logs:
             row = signals.collect_signals(self.LAT, self.LON, cursor=FakeCursor())
             row2 = signals.collect_signals(self.LAT, self.LON, cursor=FakeCursor())
-        self.assertEqual(row, {k: "" for k in signals.SIGNAL_COLUMNS})
+        self.assertEqual(row, dict.fromkeys(signals.SIGNAL_COLUMNS, ""))
         self.assertEqual(row, row2)
         self.assertEqual(len(logs.records), 3)  # once per source per process
 
@@ -534,7 +534,7 @@ class CollectTests(_Base):
         self.assertEqual(set(out), {"a1", "b2", "bad"})
         self.assertEqual(out["a1"]["signal_strength"], "strong")
         self.assertEqual(out["b2"]["signal_strength"], "none")
-        self.assertEqual(out["bad"], {k: "" for k in signals.SIGNAL_COLUMNS})
+        self.assertEqual(out["bad"], dict.fromkeys(signals.SIGNAL_COLUMNS, ""))
         self.assertEqual(len(cur.many), 1)  # single temp-table load
 
     def test_bulk_uls_error_blank_uls_only(self):
@@ -550,7 +550,7 @@ class CollectTests(_Base):
     def test_bulk_disabled(self):
         with mock.patch.dict(os.environ, {"SIGNALS": "0"}):
             out = signals.collect_signals_bulk({"a": (self.LAT, self.LON)}, cursor=FakeCursor())
-        self.assertEqual(out, {"a": {k: "" for k in signals.SIGNAL_COLUMNS}})
+        self.assertEqual(out, {"a": dict.fromkeys(signals.SIGNAL_COLUMNS, "")})
 
 
 if __name__ == "__main__":

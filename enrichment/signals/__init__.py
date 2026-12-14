@@ -239,7 +239,7 @@ def signal_strength(values: dict[str, Any], ran: set[str] | frozenset[str]) -> s
 
 
 def _blank_row() -> dict[str, Any]:
-    return {key: "" for key in SIGNAL_COLUMNS}
+    return dict.fromkeys(SIGNAL_COLUMNS, "")
 
 
 def _source_failed(source: str, exc: BaseException) -> None:
