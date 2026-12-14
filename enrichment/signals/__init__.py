@@ -5,13 +5,12 @@ cellular rooftop:
 
 * ``uls``        FCC ULS microwave license locations (rooftop backhaul dishes),
                  from ``dbo.FccUlsMicrowaveLocation`` (scripts/load_fcc_uls_microwave.py).
-* ``opencellid`` OpenCelliD cell position estimates (coarse; weak signal only).
 * ``osm``        OpenStreetMap antenna / mast / telecom tower tags (Overpass).
 
 Env:
-  SIGNALS=1                         turn signal collection on (default off)
-  SIGNALS_SOURCES=uls,opencellid,osm  subset of sources to run (default all three)
-  ULS_RADIUS_M / ULS_STRONG_M, OPENCELLID_*, OSM_ANTENNA_* — see the submodules.
+  SIGNALS=1                   turn signal collection on (default off)
+  SIGNALS_SOURCES=uls,osm     subset of sources to run (default: uls only; osm opt-in)
+  ULS_RADIUS_M / ULS_STRONG_M, OSM_ANTENNA_* — see the submodules.
 
 ``collect_signals`` never raises. A source that is disabled, unavailable, or
 fails leaves its keys as ``""`` and logs one warning per source per process.
@@ -48,14 +47,12 @@ SIGNAL_COLUMNS = (
 SOURCE_ULS = "uls"
 SOURCE_OPENCELLID = "opencellid"
 SOURCE_OSM = "osm"
-ALL_SOURCES = (SOURCE_ULS, SOURCE_OPENCELLID, SOURCE_OSM)
+ALL_SOURCES = (SOURCE_ULS, SOURCE_OSM)  # opencellid removed: no API key in use
 _SOURCE_ALIASES = {
     "uls": SOURCE_ULS,
     "fcc": SOURCE_ULS,
     "fcc_uls": SOURCE_ULS,
     "microwave": SOURCE_ULS,
-    "opencellid": SOURCE_OPENCELLID,
-    "ocid": SOURCE_OPENCELLID,
     "osm": SOURCE_OSM,
     "osm_antenna": SOURCE_OSM,
 }
@@ -80,7 +77,7 @@ def enabled_sources() -> tuple[str, ...]:
     """Sources named in SIGNALS_SOURCES (default all), in canonical order."""
     names = env_csv("SIGNALS_SOURCES")
     if names is None:
-        # OSM Overpass is too unreliable to run by default; name it to opt in.
+        # OSM Overpass is unreliable by default; ULS is the only default source.
         return tuple(s for s in ALL_SOURCES if s != "osm")
     picked: set[str] = set()
     for raw in names:
@@ -264,23 +261,9 @@ def _finish(values: dict[str, Any], ran: set[str]) -> dict[str, Any]:
 def _run_point_sources(
     lat: float, lon: float, sources: tuple[str, ...], values: dict[str, Any], ran: set[str]
 ) -> None:
-    """OpenCelliD + OSM for one point; failures leave keys blank."""
-    from enrichment.signals import opencellid, osm_antenna
+    """OSM for one point; failures leave keys blank."""
+    from enrichment.signals import osm_antenna
 
-    if SOURCE_OPENCELLID in sources:
-        try:
-            if not opencellid.enabled():
-                warn_once(
-                    "disabled:opencellid",
-                    "signal source opencellid skipped: OPENCELLID_API_KEY not set",
-                )
-            else:
-                result = opencellid.lookup(lat, lon)
-                if result is not None:
-                    values.update(result)
-                    ran.add(SOURCE_OPENCELLID)
-        except Exception as exc:  # noqa: BLE001 - signals never raise
-            _source_failed(SOURCE_OPENCELLID, exc)
     if SOURCE_OSM in sources:
         try:
             result = osm_antenna.lookup(lat, lon)

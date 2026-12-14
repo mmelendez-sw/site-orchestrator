@@ -95,8 +95,7 @@ class _Base(unittest.TestCase):
         env = {
             "SITE_ORCHESTRATOR_DATA": self._tmp.name,
             "SIGNALS": "1",
-            "SIGNALS_SOURCES": "uls,opencellid,osm",
-            "OPENCELLID_API_KEY": "",
+            "SIGNALS_SOURCES": "uls,osm",
         }
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
@@ -354,16 +353,16 @@ class OpenCellIdTests(_Base):
             f"https://opencellid.org/cell/getInArea?key={KEY}", 401, "Unauthorized", {},
             io.BytesIO(f'{{"error":"API Key not known: {KEY}","code":2}}'.encode()),
         )
-        with mock.patch.dict(os.environ, {"OPENCELLID_API_KEY": KEY, "SIGNALS_SOURCES": "opencellid"}), \
+        # Test the opencellid module directly (source removed from active pipeline)
+        with mock.patch.dict(os.environ, {"OPENCELLID_API_KEY": KEY}), \
                 mock.patch("urllib.request.urlopen", side_effect=err):
             with self.assertLogs("enrichment.signals", level="DEBUG") as logs:
-                row = signals.collect_signals(self.LAT, self.LON)
+                with self.assertRaises(opencellid.OpenCellIdError) as cm:
+                    opencellid.lookup(self.LAT, self.LON)
             self.assertFalse(opencellid.enabled())  # disabled after 401
-        text = "\n".join(logs.output)
+        text = str(cm.exception) + "\n".join(logs.output)
         self.assertNotIn(KEY, text)
         self.assertIn("***", text)
-        self.assertEqual(row["opencellid_count"], "")
-        self.assertEqual(row["signal_strength"], "")
 
     def test_redact_handles_url_encoding(self):
         self.assertEqual(opencellid.redact("k=a%2Bb and a+b", key="a+b"), "k=*** and ***")
@@ -456,10 +455,9 @@ class StrengthAndEnvTests(_Base):
 
     def test_sources_parsing(self):
         cases = {
-            "": ("uls", "opencellid"),  # OSM is opt-in (flaky public Overpass)
+            "": ("uls",),  # OSM is opt-in (flaky); opencellid removed
             "osm": ("osm",),
             " OSM , uls ,bogus": ("uls", "osm"),
-            "opencellid,osm_antenna": ("opencellid", "osm"),
         }
         for raw, want in cases.items():
             with mock.patch.dict(os.environ, {"SIGNALS_SOURCES": raw}):
@@ -496,16 +494,14 @@ class CollectTests(_Base):
 
     def test_never_raises_when_sources_throw(self):
         boom = mock.Mock(side_effect=RuntimeError("kaboom"))
-        with mock.patch.dict(os.environ, {"OPENCELLID_API_KEY": KEY}), \
-                mock.patch.object(uls, "lookup", boom), \
-                mock.patch.object(opencellid, "lookup", boom), \
+        with mock.patch.object(uls, "lookup", boom), \
                 mock.patch.object(osm_antenna, "lookup", boom), \
                 self.assertLogs("enrichment.signals", level="WARNING") as logs:
             row = signals.collect_signals(self.LAT, self.LON, cursor=FakeCursor())
             row2 = signals.collect_signals(self.LAT, self.LON, cursor=FakeCursor())
         self.assertEqual(row, dict.fromkeys(signals.SIGNAL_COLUMNS, ""))
         self.assertEqual(row, row2)
-        self.assertEqual(len(logs.records), 3)  # once per source per process
+        self.assertEqual(len(logs.records), 2)  # once per source per process (uls + osm)
 
     def test_no_cursor_skips_uls(self):
         with mock.patch.dict(os.environ, {"SIGNALS_SOURCES": "uls"}):

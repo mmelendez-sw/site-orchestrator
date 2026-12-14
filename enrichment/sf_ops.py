@@ -726,39 +726,40 @@ def _format_apply_result(
     status: str = "",
 ) -> str:
     """Human-readable apply line: enrichment details, or holdout dequeue."""
-    prefix = "SF dry-run OK (not written)" if dry_run else "SF updated"
+    dry_prefix = "SF dry-run"
     dup_field = duplicate_flag_field()
     dup = " + Potential_Duplicate=true" if dup_field and payload.get(dup_field) is True else ""
     if status == "updated_holdout_after_error" or (
         dup and payload.get("LLM_Holdout__c") is True
     ):
-        return (
-            f"{prefix} | apply error fallback | "
-            f"dequeued (LLM_Classified=false, LLM_Holdout=true){dup}"
-        )
+        label = f"{dry_prefix} (not written)" if dry_run else "SF holdout"
+        return f"{label} | apply error fallback | dequeued (LLM_Classified=false, LLM_Holdout=true){dup}"
     if _is_duplicate_flag_only(payload):
-        return f"{prefix} | duplicate rule hit | Potential_Duplicate=true (queue flags unchanged)"
+        label = f"{dry_prefix} (not written)" if dry_run else "SF written"
+        return f"{label} | duplicate rule hit | Potential_Duplicate=true (queue flags unchanged)"
     if is_attempt_only_payload(payload):
-        return f"{prefix} | attempt date only (queue flags unchanged)"
+        label = f"{dry_prefix} (not written)" if dry_run else "SF attempt"
+        return f"{label} | attempt date only (queue flags unchanged)"
     if payload.get("Stage__c") == "Unqualified":
+        label = f"{dry_prefix} (not written)" if dry_run else "SF written"
         return (
-            f"{prefix} | Unqualified ({payload.get('Unqualified_Reason__c') or '—'}) | "
+            f"{label} | Unqualified ({payload.get('Unqualified_Reason__c') or '—'}) | "
             f"owner={payload.get('OwnerId') or 'unchanged'}"
         )
     if not is_enrichment_payload(payload):
         if payload.get("LLM_Classified__c") and payload.get("LLM_Holdout__c") is not True:
-            return f"{prefix} | LLM_Classified=true (no site type)"
-        return (
-            f"{prefix} | dequeued "
-            "(LLM_Classified=false, LLM_Holdout=true, no site fields written)"
-        )
+            label = f"{dry_prefix} (not written)" if dry_run else "SF written"
+            return f"{label} | LLM_Classified=true (no site type)"
+        label = f"{dry_prefix} (not written)" if dry_run else "SF holdout"
+        return f"{label} | dequeued (LLM_Classified=false, LLM_Holdout=true, no site fields written)"
 
     site_type = payload.get("Site_Type__c") or "—"
     verified = payload.get("Verified_Site_Source__c") or "—"
     lat = payload.get("Site_Latitude__c")
     lng = payload.get("Site_Longitude__c")
     coords = f"{lat}, {lng}" if lat is not None and lng is not None else "coords unchanged"
-    return f"{prefix} | verified={verified} | type={site_type} | {coords}"
+    label = f"{dry_prefix} (not written)" if dry_run else "SF written"
+    return f"{label} | verified={verified} | type={site_type} | {coords}"
 
 
 # ---------------------------- sObject Collections ---------------------------
