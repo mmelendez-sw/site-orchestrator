@@ -22,14 +22,12 @@ no inline default (the code decides what absence means); see the file.
 | `APPLY_EXISTING` | off | enrichment/__main__.py |
 | `APPLY_FLUSH_S` | `60` | enrichment/pipeline.py |
 | `ASSET_OFFSET_LEEWAY_M` | `25` | enrichment/constants.py |
-| `AUDIT_ASSIGN_TO` | unset | enrichment/__main__.py |
 | `AUDIT_CONFIRMED_OWNER` | unset | enrichment/connectx_audit.py |
 | `AUDIT_DB_VETO_M` | `100` | enrichment/connectx_audit.py |
 | `AUDIT_EMPTY_SITE_CONF` | `0.7` | enrichment/connectx_audit.py |
 | `AUDIT_HOLDOUT_OWNER` | unset | enrichment/connectx_audit.py |
 | `AUDIT_NO_GEAR_CELL_CONF` | `0.75` | enrichment/connectx_audit.py |
-| `AUDIT_POOL` | off | enrichment/__main__.py |
-| `AUDIT_RETRY_INCONCLUSIVE` | off | enrichment/__main__.py, enrichment/pipeline.py |
+| `AUDIT_RETRY_INCONCLUSIVE` | off | enrichment/pipeline.py |
 | `AUDIT_UNQUALIFY_OWNER` | unset | enrichment/connectx_audit.py |
 | `AUTO_SKIP_CLASSIFY` | on | enrichment/cost_policy.py |
 | `AUTO_SKIP_ON_STRUCTURE_M` | `5` | enrichment/constants.py |
@@ -54,9 +52,6 @@ no inline default (the code decides what absence means); see the file.
 | `COMPETITOR_SOURCE` | on | enrichment/mssql.py |
 | `COMPETITOR_VERIFIED_SOURCE` | unset | enrichment/bucketing.py |
 | `CONFIRM_CONSISTENCY` | on | enrichment/pipeline.py |
-| `CONFIRM_EXISTING` | off | enrichment/__main__.py |
-| `CONFIRM_ROOFTOP` | off | enrichment/__main__.py |
-| `CONNECTX_AUDIT` | off | enrichment/__main__.py |
 | `CONSISTENCY_BUYS_SIDES` | on | enrichment/pipeline.py |
 | `DB_ONLY` | off | enrichment/__main__.py |
 | `DB_ONLY_ON_STRUCTURE_M` | `10` | enrichment/constants.py |

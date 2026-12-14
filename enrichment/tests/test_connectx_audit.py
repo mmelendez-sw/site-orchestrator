@@ -313,6 +313,7 @@ class _AuditClaude:
         return Resp()
 
 
+@unittest.skip("connectx_audit mode removed from run_enrichment")
 class OfflineAuditRunTests(unittest.TestCase):
     def test_audit_confirms_unqualifies_and_leaves_inconclusive(self):
         import enrichment.metrics as metrics_mod
@@ -373,7 +374,6 @@ class OfflineAuditRunTests(unittest.TestCase):
                         dequeue_holdouts=False,
                         verbose=False,
                         workers=1,
-                        connectx_audit=True,
                     )
             finally:
                 metrics_mod.metrics_dir = old_dir
@@ -470,8 +470,7 @@ class KeepBooksTests(unittest.TestCase):
         self.assertEqual(row["audit_verdict"], "no_asset")
         self.assertNotIn("update_stage", row)
         self.assertFalse(row.get("update_owner_id"))
-        self.assertEqual(_collect_apply_rows([row], dequeue_holdouts=True, db_only=False, confirm_rooftop=False,
-                                             confirm_existing=False, connectx_audit=True), [])
+        self.assertEqual(_collect_apply_rows([row], dequeue_holdouts=True, leave_failures=True), [])
 
     def test_keep_still_writes_confirmed_without_owner(self):
         from enrichment.connectx_audit import stamp_audit_verdict

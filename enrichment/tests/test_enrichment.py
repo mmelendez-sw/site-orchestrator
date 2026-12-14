@@ -2299,9 +2299,6 @@ class SqlReconnectTests(unittest.TestCase):
         apply_rows = _collect_apply_rows(
             rows,
             dequeue_holdouts=True,
-            db_only=False,
-            confirm_rooftop=False,
-            confirm_existing=False,
         )
         self.assertEqual(apply_rows, [])
 
@@ -2573,7 +2570,6 @@ class ConfirmRooftopTests(unittest.TestCase):
                 classify_fn=classify,
                 chip_dir=Path(tmp),
                 verbose=False,
-                confirm_rooftop=True,
             )
         self.assertEqual(row["bucket"], BUCKET_POTENTIAL_UPDATE)
         self.assertEqual(row["update_site_type"], "Rooftop")
@@ -2619,7 +2615,6 @@ class ConfirmRooftopTests(unittest.TestCase):
                 classify_fn=classify,
                 chip_dir=Path(tmp),
                 verbose=False,
-                confirm_rooftop=True,
             )
         self.assertEqual(row["bucket"], BUCKET_POTENTIAL_UPDATE)
         self.assertEqual(row["update_site_type"], "Rooftop")
@@ -2658,7 +2653,6 @@ class ConfirmRooftopTests(unittest.TestCase):
                 chip_dir=Path(tmp),
                 verbose=False,
                 cluster_cache=cache,
-                confirm_rooftop=True,
             )
         self.assertEqual(calls["n"], 1)
         self.assertEqual(row["update_site_type"], "Rooftop")
@@ -2689,7 +2683,6 @@ class ConfirmRooftopTests(unittest.TestCase):
                 classify_fn=classify,
                 chip_dir=Path(tmp),
                 verbose=False,
-                confirm_existing=True,
             )
         self.assertEqual(row["bucket"], BUCKET_POTENTIAL_UPDATE)
         self.assertEqual(row["update_site_type"], "Rooftop")
@@ -2718,7 +2711,6 @@ class ConfirmRooftopTests(unittest.TestCase):
                 classify_fn=lambda **_k: {"site_type": "tower", "site_confidence": 0.9},
                 chip_dir=Path(tmp),
                 verbose=False,
-                confirm_existing=True,
             )
         self.assertEqual(row["holdout_reason"], "sql_error")
         self.assertIn("sql-called", row.get("error") or "")
@@ -2791,7 +2783,6 @@ class ConfirmRooftopTests(unittest.TestCase):
                     sf_client=_FakeClient(site),
                     run_dir=run_dir,
                     apply=True,
-                    confirm_rooftop=True,
                     verbose=False,
                 )
             finally:

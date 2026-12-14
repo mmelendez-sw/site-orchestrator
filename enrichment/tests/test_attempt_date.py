@@ -25,9 +25,7 @@ def _collect(rows, **overrides):
     kwargs = {
         "dequeue_holdouts": True,
         "db_only": False,
-        "confirm_rooftop": False,
-        "confirm_existing": False,
-        "connectx_audit": False,
+        "leave_failures": False,
     }
     kwargs.update(overrides)
     return _collect_apply_rows(rows, **kwargs)
@@ -65,7 +63,7 @@ class AttemptDateTests(unittest.TestCase):
 
     def test_left_failures_are_stamped_without_queue_flags(self):
         inconclusive = _miss("a04", reason="audit_inconclusive")
-        rows = _collect([inconclusive], connectx_audit=True)
+        rows = _collect([inconclusive], leave_failures=True)
         self.assertEqual(rows, [inconclusive])
         self.assertEqual(build_row_payload(inconclusive), {FIELD: WHEN})
 
@@ -80,7 +78,7 @@ class AttemptDateTests(unittest.TestCase):
 
     def test_batch_apply_status_and_no_holdout_fallback(self):
         miss = _miss("a07")
-        _collect([miss], connectx_audit=True)
+        _collect([miss], leave_failures=True)
         client = _BatchClient(fail_ids={"a08"})
         failing_hit = {**_hit("a08")}
         entries = apply_updates_batch(client, [miss, failing_hit], verbose=False)
@@ -108,7 +106,7 @@ class AttemptDateTests(unittest.TestCase):
 
     def test_failed_attempt_only_write_is_not_turned_into_a_holdout(self):
         miss = _miss("a09")
-        _collect([miss], connectx_audit=True)
+        _collect([miss], leave_failures=True)
         client = _BatchClient()
         client.sf.restful = lambda *a, **k: [
             {"id": "a09", "success": False, "errors": [{"statusCode": "X", "message": "boom"}]}
@@ -192,7 +190,7 @@ class DuplicateFlagTests(unittest.TestCase):
 
     def test_attempt_only_duplicate_is_flagged(self):
         miss = _miss("a04")
-        _collect([miss], connectx_audit=True)
+        _collect([miss], leave_failures=True)
         client = _DupClient(dup_ids={"a04"})
         entries = apply_updates_batch(client, [miss], verbose=False, error_holdout=False)
         self.assertEqual(entries[0]["payload"], {DUP: True, FIELD: WHEN})

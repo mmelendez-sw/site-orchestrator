@@ -109,19 +109,7 @@ def limit_source(
 LIMIT_SOURCE = limit_source(dotenv_values(ROOT / ".env"))
 load_dotenv(ROOT / ".env")
 
-from enrichment.connectx_audit import (  # noqa: E402
-    AUDIT_DRY_RUN_SUFFIX,
-    AUDIT_RUN_SUFFIX,
-    prior_audit_ids,
-    site_acq_owner_id,
-    unqualify_owner_id,
-)
-from enrichment.constants import (  # noqa: E402
-    CONFIRM_ROOFTOP_STAGE_FILTER,
-    CONNECTX_AUDIT_STAGE_FILTER,
-    DB_ONLY_STAGE_FILTER,
-    DEFAULT_STAGE_FILTER,
-)
+from enrichment.constants import DEFAULT_STAGE_FILTER  # noqa: E402
 from enrichment.naip_classify import resolve_reuse_chips_dirs  # noqa: E402
 from enrichment.outputs import (  # noqa: E402
     holdout_ids_from_run_specs,
@@ -176,10 +164,8 @@ def main() -> int:  # noqa: C901
         logging.getLogger(name).setLevel(logging.WARNING)
 
     ensure_data_layout()
-    connectx_audit = _flag("CONNECTX_AUDIT")
-    audit_suffix = AUDIT_RUN_SUFFIX if _flag("APPLY", "1") else AUDIT_DRY_RUN_SUFFIX
     run_dir = Path(os.environ["RUN_DIR"]) if os.environ.get("RUN_DIR") else default_run_dir(
-        runs_dir(), **({"suffix": audit_suffix} if connectx_audit else {})
+        runs_dir()
     )
     limit_raw = (os.environ.get("LIMIT") or "").strip()
     print(f"  queue LIMIT: {limit_raw or 'none'} (from {LIMIT_SOURCE})", flush=True)
@@ -243,84 +229,17 @@ def main() -> int:  # noqa: C901
             f"{len(skip_ids)} id(s)",
             flush=True,
         )
-    if connectx_audit and not _flag("APPLY_EXISTING"):
-        audited = prior_audit_ids(
-            runs_dir(), retry_inconclusive=_flag("AUDIT_RETRY_INCONCLUSIVE")
-        )
-        print(
-            f"  skip Ids decided by earlier live ConnectX audits: {len(audited)}",
-            flush=True,
-        )
-        skip_ids = list(dict.fromkeys([*skip_ids, *audited]))
-
     print("=== AUTHENTICATE SALESFORCE ===", flush=True)
     sf_client = SalesforceClient()
     print("  authenticated", flush=True)
 
     db_only = _flag("DB_ONLY") or _flag("SKIP_CLASSIFY")
-    confirm_rooftop = _flag("CONFIRM_ROOFTOP")
-    confirm_existing = _flag("CONFIRM_EXISTING")
-    if confirm_rooftop and db_only:
-        raise SystemExit("CONFIRM_ROOFTOP=1 cannot be combined with DB_ONLY=1")
-    if confirm_existing and (confirm_rooftop or db_only):
-        raise SystemExit(
-            "CONFIRM_EXISTING=1 cannot be combined with CONFIRM_ROOFTOP=1 or DB_ONLY=1"
-        )
-    if connectx_audit and (confirm_rooftop or confirm_existing or db_only):
-        raise SystemExit(
-            "CONNECTX_AUDIT=1 cannot be combined with CONFIRM_ROOFTOP, "
-            "CONFIRM_EXISTING, or DB_ONLY"
-        )
-    if connectx_audit:
-        print(
-            "  CONNECTX_AUDIT=1 — rep-owned ConnectX rooftops: full FCC/NAIP/"
-            "Nearmap/Claude; no gear on obliques → unqualify + reassign to "
-            f"{unqualify_owner_id()} (pool {site_acq_owner_id()})",
-            flush=True,
-        )
-        if not stages:
-            stages = list(CONNECTX_AUDIT_STAGE_FILTER)
-        print(f"  lead stages: {', '.join(stages)}", flush=True)
-    audit_pool = connectx_audit and _flag("AUDIT_POOL")
-    audit_assign_to = (os.environ.get("AUDIT_ASSIGN_TO") or "").strip() or None
-    audit_llm_raw = (os.environ.get("LLM_CLASSIFIED") or "").strip()
-    audit_llm_classified = _flag("LLM_CLASSIFIED") if audit_llm_raw else None
-    if connectx_audit:
-        print(
-            f"  audit owners: {'Site Acquisition Team (pool)' if audit_pool else 'reps'}"
-            f" | confirmed → {audit_assign_to or 'owner unchanged'}"
-            f" | llm_classified={audit_llm_classified if audit_llm_raw else 'any'}",
-            flush=True,
-        )
-    if confirm_rooftop:
-        print(
-            "  CONFIRM_ROOFTOP=1 — building-roof audit "
-            "(NAIP first, Nearmap only if NAIP fails; no Claude, no cell-gear bar)",
-            flush=True,
-        )
-        if not stages:
-            stages = list(CONFIRM_ROOFTOP_STAGE_FILTER)
-        print(f"  lead stages: {', '.join(stages)}", flush=True)
-    if confirm_existing:
-        print(
-            "  CONFIRM_EXISTING=1 — keep sales Site_Type; rooftops NAIP then "
-            "Nearmap on fail; towers FCC/NAIP/Nearmap",
-            flush=True,
-        )
-        if not stages:
-            stages = list(DEFAULT_STAGE_FILTER)
-        print(f"  lead stages: {', '.join(stages)}", flush=True)
     if db_only:
         print(
             "  DB_ONLY=1 — FCC/TowerSource unique hits only (no Nearmap/NAIP/LLM)",
             flush=True,
         )
-        if not stages:
-            stages = list(DB_ONLY_STAGE_FILTER)
-        print(f"  lead stages: {', '.join(stages)}", flush=True)
-    dequeue_default = (
-        "0" if db_only or confirm_rooftop or confirm_existing or connectx_audit else "1"
-    )
+    dequeue_default = "0" if db_only else "1"
     # Owner and metro filters are off by default; set OWNERS /
     # METRO_CLASSIFICATION to scope a run.
     owners = parse_owners(os.environ.get("OWNERS"), default=None)
@@ -328,10 +247,7 @@ def main() -> int:  # noqa: C901
         os.environ.get("OWNERS_EXCLUDE"),
         default=None,
     )
-    site_type = parse_site_type(
-        os.environ.get("SITE_TYPE"),
-        default="any" if confirm_rooftop or confirm_existing else None,
-    )
+    site_type = parse_site_type(os.environ.get("SITE_TYPE"), default=None)
     metro_raw = os.environ.get("METRO_CLASSIFICATION")
     metro_default = "none"
 
@@ -345,10 +261,7 @@ def main() -> int:  # noqa: C901
             sf_client=sf_client,
             run_dir=run_dir,
             apply=_flag("APPLY", "1"),
-            confirm_rooftop=confirm_rooftop,
-            confirm_existing=confirm_existing,
             db_only=db_only,
-            connectx_audit=connectx_audit,
             dequeue_holdouts=_flag("DEQUEUE_HOLDOUTS", dequeue_default),
             verbose=_flag("VERBOSE"),
             max_sites=int(limit_raw) if limit_raw else None,
@@ -368,10 +281,7 @@ def main() -> int:  # noqa: C901
         owners=owners,
         exclude_owners=exclude_owners,
         site_type=site_type,
-        carrier_like=parse_carrier_like(
-            os.environ.get("CARRIER_LIKE"),
-            default="ConnectX" if connectx_audit else None,
-        ),
+        carrier_like=parse_carrier_like(os.environ.get("CARRIER_LIKE"), default=None),
         metro_classification=parse_metro_classification(
             metro_raw, default=metro_default
         ),
@@ -381,12 +291,6 @@ def main() -> int:  # noqa: C901
         verbose=_flag("VERBOSE"),
         reuse_chips_dirs=reuse_chips_dirs,
         db_only=db_only,
-        confirm_rooftop=confirm_rooftop,
-        confirm_existing=confirm_existing,
-        connectx_audit=connectx_audit,
-        audit_pool=audit_pool,
-        audit_llm_classified=audit_llm_classified,
-        audit_assign_to=audit_assign_to,
     )
     failed = (summary.get("apply") or {}).get("failed", 0)
     return 0 if not failed else 2

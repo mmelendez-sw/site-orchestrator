@@ -46,11 +46,6 @@ from enrichment.bucketing import (
 )
 from enrichment.budget import prior_nearmap_bytes
 from enrichment.coerce import to_float
-from enrichment.connectx_audit import (
-    query_connectx_audit_sites,
-    site_acq_owner_id,
-    stamp_audit_verdict,
-)
 from enrichment.constants import (
     APPLY_LOG_CSV,
     AUTO_SKIP_ON_STRUCTURE_M,
@@ -189,10 +184,7 @@ def apply_paused_run(
     sf_client,
     run_dir: Path,
     apply: bool = True,
-    confirm_rooftop: bool = False,
-    confirm_existing: bool = False,
     db_only: bool = False,
-    connectx_audit: bool = False,
     dequeue_holdouts: bool = False,
     verbose: bool = True,
     max_sites: int | None = None,
@@ -201,9 +193,7 @@ def apply_paused_run(
 
     Reads ``enrichment_detail.csv`` (appended after each site). Live runs
     also Salesforce-apply after each site; use this when a job died before
-    that write. Does not re-query Salesforce or re-classify. Confirm path
-    writes Site_Type + LLM_Classified only for ``potential_update`` rows
-    still pending. ``connectx_audit`` also pushes pending unqualify rows.
+    that write. Does not re-query Salesforce or re-classify.
     """
     path = run_dir / DETAIL_CSV
     if not path.is_file():
@@ -226,9 +216,6 @@ def apply_paused_run(
         apply=apply,
         dequeue_holdouts=dequeue_holdouts,
         db_only=db_only,
-        confirm_rooftop=confirm_rooftop,
-        confirm_existing=confirm_existing,
-        connectx_audit=connectx_audit,
         verbose=verbose,
     )
 
@@ -258,18 +245,10 @@ def apply_queue_window(
     return sites[start : start + max(0, int(limit))]
 
 
-def _use_rooftop_confirm(
-    site: dict[str, Any],
-    *,
-    confirm_rooftop: bool,
-    confirm_existing: bool,
-) -> bool:
-    """Rooftop presence path vs FCC/NAIP tower path for one Salesforce row."""
-    if confirm_rooftop:
-        return True
-    if not confirm_existing:
-        return False
-    return not is_sales_tower_type(site.get("Site_Type__c"))
+def _use_rooftop_confirm(site: dict[str, Any]) -> bool:
+    """Sites already typed as Rooftop (or non-tower) use the NAIP-first presence path."""
+    site_type = str(site.get("Site_Type__c") or "").strip()
+    return bool(site_type) and not is_sales_tower_type(site_type)
 
 
 # --------------------------------- queue ------------------------------------
@@ -288,40 +267,12 @@ def _query_queue(
     llm_classified,
     site_type,
     verbose,
-    connectx_audit=False,
-    audit_pool=False,
-    audit_llm_classified=None,
 ) -> list[dict[str, Any]]:
     if site_ids:
         if verbose:
             progress.stage("2/4 QUERY SALESFORCE", f"{len(site_ids)} explicit Id(s)")
         with progress.busy("querying Salesforce") if not verbose else nullcontext():
             return query_sites_by_ids(sf_client, site_ids)
-    if connectx_audit:
-        owner_id = site_acq_owner_id()
-        if verbose:
-            progress.stage(
-                "2/4 QUERY SALESFORCE",
-                f"ConnectX audit | Site_Type=Rooftop | "
-                f"OwnerId{'=' if audit_pool else '!='}{owner_id} | "
-                f"llm_classified={audit_llm_classified if audit_llm_classified is not None else 'any'} | "
-                f"stages={','.join(stages) if stages else 'default'} | "
-                f"carrier_like={carrier_like!r} | "
-                f"owners={','.join(owners) if owners else 'any rep'} | "
-                f"states={','.join(states) if states else 'all'}",
-            )
-        with progress.busy("querying Salesforce") if not verbose else nullcontext():
-            return query_connectx_audit_sites(
-                sf_client,
-                stages=stages,
-                carrier_like=carrier_like,
-                states=states,
-                owners=owners,
-                exclude_owners=exclude_owners,
-                exclude_owner_id=owner_id,
-                pool=audit_pool,
-                llm_classified=audit_llm_classified,
-            )
     stage_filter = stages or list(DEFAULT_STAGE_FILTER)
     wanted_type = (site_type or "").strip()
     if wanted_type.lower() in {"any", "all", "*", "none"}:
@@ -378,16 +329,15 @@ def _collect_apply_rows(
     detail_rows: list[dict[str, Any]],
     *,
     dequeue_holdouts: bool,
-    db_only: bool,
-    confirm_rooftop: bool,
-    confirm_existing: bool,
-    connectx_audit: bool = False,
+    db_only: bool = False,
+    leave_failures: bool = False,
 ) -> list[dict[str, Any]]:
     """Rows to write. Every other attempted row gets an attempt-date-only write.
 
     DB-only misses are attempt-only too: they no longer set LLM_Classified, so
     they stay in the imagery queue. Transient holdouts (SQL error, Nearmap
     budget) were not really attempted and get nothing.
+    ``leave_failures`` suppresses holdout dequeuing (pre-typed confirm-path sites).
     """
     apply_rows = [
         row
@@ -395,7 +345,6 @@ def _collect_apply_rows(
         if row.get("bucket") in {BUCKET_POTENTIAL_UPDATE, BUCKET_AUDIT_UNQUALIFY, BUCKET_AUDIT_HOLDOUT}
         and _needs_sf_apply(row)
     ]
-    leave_failures = confirm_rooftop or confirm_existing or connectx_audit
     if not leave_failures and dequeue_holdouts and not db_only:
         apply_rows.extend(
             row
@@ -421,19 +370,15 @@ def _row_eligible_for_apply(
     row: dict[str, Any],
     *,
     dequeue_holdouts: bool,
-    db_only: bool,
-    confirm_rooftop: bool,
-    confirm_existing: bool,
-    connectx_audit: bool = False,
+    db_only: bool = False,
+    leave_failures: bool = False,
 ) -> bool:
     return bool(
         _collect_apply_rows(
             [row],
             dequeue_holdouts=dequeue_holdouts,
             db_only=db_only,
-            confirm_rooftop=confirm_rooftop,
-            confirm_existing=confirm_existing,
-            connectx_audit=connectx_audit,
+            leave_failures=leave_failures,
         )
     )
 
@@ -616,25 +561,20 @@ def _write_and_apply_run(
     detail_rows: list[dict[str, Any]],
     apply: bool,
     dequeue_holdouts: bool,
-    db_only: bool,
-    confirm_rooftop: bool,
-    confirm_existing: bool = False,
-    connectx_audit: bool = False,
+    db_only: bool = False,
+    leave_failures: bool = False,
     verbose: bool,
 ) -> dict[str, Any]:
     """End-of-run sweep: apply anything pending, write CSVs, record metrics."""
     if verbose:
         progress.stage("4/4 WRITE CSVs", str(run_dir.name))
-    leave_failures = confirm_rooftop or confirm_existing or connectx_audit
     apply_info: dict[str, Any] | None = None
     if apply:
         apply_rows = _collect_apply_rows(
             detail_rows,
             dequeue_holdouts=dequeue_holdouts,
             db_only=db_only,
-            confirm_rooftop=confirm_rooftop,
-            confirm_existing=confirm_existing,
-            connectx_audit=connectx_audit,
+            leave_failures=leave_failures,
         )
         if apply_rows:
             if verbose:
@@ -671,7 +611,6 @@ def _write_and_apply_run(
             detail_rows=detail_rows,
             apply_summary=apply_info,
             db_only=db_only,
-            confirm_rooftop=confirm_rooftop or confirm_existing,
             write_sql=bool(apply),
         )
         run_block = {
@@ -877,6 +816,7 @@ _SF_COPY_FIELDS = (
     "OwnerId",
     "Carrier_Leasing_Source__c",
     "Metro_Classification__c",
+    "Site_Type__c",
 )
 
 
@@ -1000,8 +940,6 @@ def _prepare_site(  # noqa: C901
     max_m: float,
     skip_classify: bool,
     db_only: bool,
-    confirm_rooftop: bool,
-    confirm_existing: bool,
     verbose: bool,
     geocodes: dict[str, Any] | None = None,
     proximity: Any = _NOT_PREFETCHED,
@@ -1016,9 +954,7 @@ def _prepare_site(  # noqa: C901
     prep = PreparedSite(
         base=base,
         site=site,
-        rooftop_confirm=_use_rooftop_confirm(
-            site, confirm_rooftop=confirm_rooftop, confirm_existing=confirm_existing
-        ),
+        rooftop_confirm=_use_rooftop_confirm(site),
     )
     coords = parse_sf_lat_lng(site)
     if coords is None:
@@ -1580,8 +1516,6 @@ def _process_site(
     verbose: bool = True,
     cluster_cache: list[dict[str, Any]] | None = None,
     reuse_chips_dirs: list[Path] | None = None,
-    confirm_rooftop: bool = False,
-    confirm_existing: bool = False,
     sql_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Prepare + classify one site inline (single-site entry point)."""
@@ -1592,8 +1526,6 @@ def _process_site(
         max_m=max_m,
         skip_classify=skip_classify,
         db_only=db_only,
-        confirm_rooftop=confirm_rooftop,
-        confirm_existing=confirm_existing,
         verbose=verbose,
     )
     if prep.done:
@@ -1924,12 +1856,6 @@ def run_enrichment(  # noqa: C901
     apply: bool = True,
     dequeue_holdouts: bool = True,
     reuse_chips_dirs: list[Path] | None = None,
-    confirm_rooftop: bool = False,
-    confirm_existing: bool = False,
-    connectx_audit: bool = False,
-    audit_pool: bool = False,
-    audit_llm_classified: bool | None = None,
-    audit_assign_to: str | None = None,
     workers: int | None = None,
 ) -> dict[str, Any]:
     """Run proximity + NAIP/Nearmap/Claude enrichment and Salesforce-apply.
@@ -1950,22 +1876,9 @@ def run_enrichment(  # noqa: C901
     true until a later flip. Failed Salesforce writes retry once with
     LLM_Classified=false and LLM_Holdout=true.
 
-    ``confirm_rooftop`` does not filter Site_Type. It classifies NAIP then
-    Nearmap only if NAIP does not confirm a building roof (unless NAIP_ONLY=1).
-    Success keeps the existing Site_Type (blank → Rooftop). Inconclusive
-    rows are left unchanged (no holdout).
-
-    ``confirm_existing`` is the Outreach - Verified sales-typed path: rooftop
-    picklist rows use the presence confirm (NAIP first, Nearmap on fail);
-    tower picklist rows use FCC/TowerSource + NAIP/Nearmap. Failures are
-    left unchanged.
-
-    ``connectx_audit`` queries ConnectX rooftops not owned by the Site
-    Acquisition Team and runs the full classify path. Confirmed rows get the
-    normal write; Nearmap-oblique no-gear rows are reassigned to the pool and
-    unqualified (No Site/Decommissioned); inconclusive rows are left as-is.
-    ``audit_pool`` audits the pool's own sites instead; ``audit_assign_to``
-    adds that OwnerId to every confirmed write. See ``enrichment.connectx_audit``.
+    Sites with an existing Site_Type use the rooftop presence path
+    (NAIP-first, Nearmap on fail) for non-tower types, or the full FCC/NAIP/
+    Nearmap classify path for tower types. Failures are left unchanged.
 
     ``workers`` (default ``CLASSIFY_WORKERS``) classify imagery in parallel.
     """
@@ -1990,41 +1903,30 @@ def run_enrichment(  # noqa: C901
             "START",
             f"offset={offset} | limit={limit!s} | "
             f"db_only={str(db_only).lower()} | "
-            f"confirm_rooftop={str(confirm_rooftop).lower()} | "
-            f"confirm_existing={str(confirm_existing).lower()} | "
-            f"connectx_audit={str(connectx_audit).lower()} | "
             f"stages={','.join(stages or list(DEFAULT_STAGE_FILTER))} | "
             f"workers={workers} | run_dir={run_dir.name}"
             + (f" | reuse_chips={len(reuse_chips_dirs)}" if reuse_chips_dirs else ""),
         )
 
     own_sql = False
-    if confirm_rooftop:
-        sql_connection = None
-        if classify_fn is None:
-            def classify(**kwargs):
-                return classify_site_imagery(presence_only=True, **kwargs)
-        else:
-            classify = classify_fn
+    if sql_connection is None:
+        if verbose:
+            progress.stage("1/4 CONNECT SQL")
+        with progress.busy("connecting SQL") if not verbose else nullcontext():
+            sql_connection = connect_mssql()
+        own_sql = True
+        if verbose:
+            progress.result("connected")
+    if db_only and naip_confirm_enabled():
+        os.environ["NAIP_ONLY"] = "1"  # never buy Nearmap from a DB-only run
+        classify = classify_fn or classify_site_imagery
     else:
-        if sql_connection is None:
-            if verbose:
-                progress.stage("1/4 CONNECT SQL")
-            with progress.busy("connecting SQL") if not verbose else nullcontext():
-                sql_connection = connect_mssql()
-            own_sql = True
-            if verbose:
-                progress.result("connected")
-        if db_only and naip_confirm_enabled():
-            os.environ["NAIP_ONLY"] = "1"  # never buy Nearmap from a DB-only run
-            classify = classify_fn or classify_site_imagery
-        else:
-            classify = None if db_only else (classify_fn or classify_site_imagery)
-        if classify is not None and env_flag("DETECTOR_ROUTE"):
-            from enrichment.naip_classify import saved_nearmap_chip_dirs
-            from enrichment.routed_classify import make_routed_classify_fn
+        classify = None if db_only else (classify_fn or classify_site_imagery)
+    if classify is not None and env_flag("DETECTOR_ROUTE"):
+        from enrichment.naip_classify import saved_nearmap_chip_dirs
+        from enrichment.routed_classify import make_routed_classify_fn
 
-            classify = make_routed_classify_fn(classify, saved_nearmap_chip_dirs())
+        classify = make_routed_classify_fn(classify, saved_nearmap_chip_dirs())
 
     sql_state: dict[str, Any] = {"conn": sql_connection, "cursor": None}
     sink: SiteSink | None = None
@@ -2043,9 +1945,6 @@ def run_enrichment(  # noqa: C901
                 llm_classified=llm_classified,
                 site_type=site_type,
                 verbose=verbose,
-                connectx_audit=connectx_audit,
-                audit_pool=audit_pool,
-                audit_llm_classified=audit_llm_classified,
             )
             if verbose:
                 progress.result(f"{len(sites)} site(s)")
@@ -2066,7 +1965,9 @@ def run_enrichment(  # noqa: C901
             progress.step(f"processing {len(sites)} of {queued}{suffix}")
 
         sql_state["cursor"] = sql_connection.cursor() if sql_connection is not None else None
-        leave_failures = confirm_rooftop or confirm_existing or connectx_audit
+        # Pre-typed sites (existing Site_Type__c) stay on the confirm path —
+        # their failures are left unchanged rather than dequeued.
+        leave_failures = any(str(s.get("Site_Type__c") or "").strip() for s in sites)
         if apply:
             sink = SiteSink(run_dir.name)
             sink.begin({"sites": len(sites), "apply_enabled": 1})
@@ -2080,33 +1981,19 @@ def run_enrichment(  # noqa: C901
                 row,
                 dequeue_holdouts=dequeue_holdouts,
                 db_only=db_only,
-                confirm_rooftop=confirm_rooftop,
-                confirm_existing=confirm_existing,
-                connectx_audit=connectx_audit,
+                leave_failures=leave_failures,
             ),
             write_holdout=not db_only and not leave_failures,
             error_holdout=not leave_failures,
             sink=sink,
             compact=workers > 1,
-            decorate=(
-                (
-                    lambda row: stamp_audit_verdict(
-                        row,
-                        run_id=run_dir.name,
-                        assign_confirmed_to=audit_assign_to,
-                    )
-                )
-                if connectx_audit
-                else None
-            ),
+            decorate=None,
         )
 
         prefetch_sites = [
             site
             for site in sites
-            if not _use_rooftop_confirm(
-                site, confirm_rooftop=confirm_rooftop, confirm_existing=confirm_existing
-            )
+            if not _use_rooftop_confirm(site)
         ]
         if verbose and prefetch_sites:
             progress.stage("PREPARE", f"{len(prefetch_sites)} site(s): geocode + FCC/TowerSource")
@@ -2136,8 +2023,6 @@ def run_enrichment(  # noqa: C901
                     max_m=max_m,
                     skip_classify=skip_classify,
                     db_only=db_only,
-                    confirm_rooftop=confirm_rooftop,
-                    confirm_existing=confirm_existing,
                     verbose=verbose,
                     geocodes=geocodes,
                     proximity=proximity.get(sf_id, _NOT_PREFETCHED),
@@ -2182,9 +2067,7 @@ def run_enrichment(  # noqa: C901
                 apply=apply,
                 dequeue_holdouts=dequeue_holdouts,
                 db_only=db_only,
-                confirm_rooftop=confirm_rooftop,
-                confirm_existing=confirm_existing,
-                connectx_audit=connectx_audit,
+                leave_failures=leave_failures,
                 verbose=verbose,
             )
         if classify_error is not None:

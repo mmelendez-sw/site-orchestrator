@@ -19,7 +19,7 @@ class ConfigReferenceTests(unittest.TestCase):
 
     def test_core_settings_listed(self):
         names = ref.collect()
-        for name in ("APPLY", "NEARMAP_MONTHLY_BUDGET_MB", "CONNECTX_AUDIT", "SUPPLEMENTAL_IMAGERY"):
+        for name in ("APPLY", "NEARMAP_MONTHLY_BUDGET_MB", "DB_ONLY", "SUPPLEMENTAL_IMAGERY"):
             self.assertIn(name, names)
         self.assertNotIn("STATE_ORTHO_SOURCES", names)
 
