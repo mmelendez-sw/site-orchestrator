@@ -1472,6 +1472,7 @@ def _classify_prepared(
         ),
         "reuse_chips_dirs": reuse_chips_dirs or None,
         "site_state": str(prep.site.get("Site_State__c") or "").strip().upper() or None,
+        "existing_site_type": str(prep.site.get("Site_Type__c") or "").strip(),
     }
     if prep.rooftop_confirm:
         kwargs["presence_only"] = True

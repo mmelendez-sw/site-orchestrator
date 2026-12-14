@@ -457,6 +457,7 @@ def _classify_site_imagery(
     consistency_pass: bool = False,
     site_state: str | None = None,
     min_oblique_sides: int = 0,
+    existing_site_type: str = "",
 ) -> dict[str, Any]:
     """Classify one coordinate with the full Nearmap + bifurcated AI stack.
 
@@ -858,6 +859,7 @@ def _classify_site_imagery(
             db_backed=db_backed,
             osm_tower=osm_tower,
             nearmap_required=min_oblique_sides > 0,
+            existing_site_type=existing_site_type or None,
         )
         primary_model = primary_provider
     else:

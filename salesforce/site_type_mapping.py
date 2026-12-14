@@ -62,6 +62,9 @@ def is_sales_tower_type(value: str | None) -> bool:
     text = str(value or "").strip().lower()
     if not text:
         return False
+    # "Tower Land" is an outreach-team category for a ground-tower ground-lease site.
+    if text == "tower land":
+        return True
     return text in {item.lower() for item in TOWER_SUBTYPE_TO_SF.values()}
 
 

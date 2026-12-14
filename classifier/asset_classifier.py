@@ -177,6 +177,15 @@ INPUT_CONFIDENCE_LEVELS = ("high", "medium", "low")
 # Per-run chip folder (set by enrichment.naip_classify for each run).
 CHIP_DIR = Path("chips")
 
+# SF-label tower shortcuts (both off by default).
+# SF_TOWER_HIGH_CONF_SKIP=1: treat an SF tower label as a trusted DB-equivalent
+#   for the NAIP-lock skip when NAIP >= GEMINI_SOLO_CELL_CONF, cell=true.
+# SF_TOWER_OBLIQUE_ONLY=1: for SF-labeled towers at medium NAIP conf, skip Vert
+#   and buy at most SF_TOWER_OBLIQUE_MAX obliques (default 2) instead of Vert + 4.
+SF_TOWER_HIGH_CONF_SKIP = _env_flag("SF_TOWER_HIGH_CONF_SKIP")
+SF_TOWER_OBLIQUE_ONLY = _env_flag("SF_TOWER_OBLIQUE_ONLY")
+SF_TOWER_OBLIQUE_MAX = max(1, int(env_float("SF_TOWER_OBLIQUE_MAX", 2)))
+
 
 def fetch_chip(lat: float, lon: float, chip_m: float | None = None):
     """NAIP chip at the current CHIP_SIZE_M unless ``chip_m`` is given."""
@@ -1691,6 +1700,49 @@ def naip_empty_osm_skip_nearmap_reason(
     return "NAIP empty + OSM no building/tower"
 
 
+def sf_tower_naip_lock_reason(
+    res: dict, *, existing_site_type: str | None = None
+) -> str | None:
+    """Skip all Nearmap when SF tower label + NAIP locked at the Gemini solo bar.
+
+    Treats Site_Type__c as a trusted source (equivalent to FCC/TowerSource) for
+    the NAIP-lock skip. Only fires with SF_TOWER_HIGH_CONF_SKIP=1.
+    """
+    if not SF_TOWER_HIGH_CONF_SKIP:
+        return None
+    if not existing_site_type:
+        return None
+    from salesforce.site_type_mapping import is_sales_tower_type
+    if not is_sales_tower_type(existing_site_type):
+        return None
+    if not should_skip_claude_for_gemini_tower(res):
+        return None
+    return f"SF tower label ({existing_site_type}) + NAIP lock conf>={GEMINI_SOLO_CELL_CONF:g}"
+
+
+def sf_tower_oblique_only_mode(
+    res: dict, *, existing_site_type: str | None = None
+) -> bool:
+    """True when this site should skip Vert and buy at most SF_TOWER_OBLIQUE_MAX obliques.
+
+    For SF-labeled tower sites at medium+ NAIP confidence, NAIP already provides
+    the top-down context Vert would add. One or two obliques then confirm antenna
+    gear without buying the full Vert + four-oblique pack.
+
+    Only active with SF_TOWER_OBLIQUE_ONLY=1.
+    """
+    if not SF_TOWER_OBLIQUE_ONLY:
+        return False
+    if not existing_site_type:
+        return False
+    from salesforce.site_type_mapping import is_sales_tower_type
+    if not is_sales_tower_type(existing_site_type):
+        return False
+    if str(res.get("site_type") or "").strip().lower() != "tower":
+        return False
+    return site_confidence_band(res) != "low"
+
+
 def skip_nearmap_after_naip_reason(
     res: dict,
     *,
@@ -1698,6 +1750,7 @@ def skip_nearmap_after_naip_reason(
     osm_tower: bool = False,
     osm_info: dict | None = None,
     naip_age_years: float | None = None,
+    existing_site_type: str | None = None,
 ) -> str | None:
     """First skip-Nearmap reason after the NAIP pass, else None.
 
@@ -1710,6 +1763,9 @@ def skip_nearmap_after_naip_reason(
     )
     if locked:
         return locked
+    sf_lock = sf_tower_naip_lock_reason(res, existing_site_type=existing_site_type)
+    if sf_lock:
+        return sf_lock
     medium = db_backed_naip_tower_skip_nearmap_reason(res, db_backed=db_backed)
     if medium:
         return medium
@@ -1965,7 +2021,8 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
                         naip_age_years: float | None = None,
                         db_backed: bool = False,
                         osm_tower: bool = False,
-                        nearmap_required: bool = False) -> tuple[dict, dict, str | None, str, list]:
+                        nearmap_required: bool = False,
+                        existing_site_type: str | None = None) -> tuple[dict, dict, str | None, str, list]:
     """NAIP screen, then Nearmap Vert+obliques unless a cheaper lock applies.
 
     Skip paid imagery when: a DB-backed NAIP tower already decided cell at
@@ -1987,7 +2044,8 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
     stamp_naip_screen(res)
 
     skip = None if nearmap_required else skip_nearmap_after_naip_reason(
-        res, db_backed=db_backed, osm_tower=False, naip_age_years=naip_age_years
+        res, db_backed=db_backed, osm_tower=False, naip_age_years=naip_age_years,
+        existing_site_type=existing_site_type,
     )
     if skip:
         _step_done("Nearmap skipped", skip)
@@ -2009,6 +2067,7 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
             osm_tower=osm_tower,
             osm_info=osm_info,
             naip_age_years=naip_age_years,
+            existing_site_type=existing_site_type,
         )
         if skip:
             _step_done("Nearmap skipped", skip)
@@ -2028,14 +2087,6 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
     if not NEARMAP_API_KEY:
         return res, nearmap_views, nearmap_date, "naip_only", views
 
-    vert_views, vert_date = fetch_nearmap_views(lat, lon, views=["Vert"])
-    nearmap_views.update(vert_views)
-    nearmap_date = vert_date or nearmap_date
-    if not nearmap_views:
-        _step_done("Nearmap vert", "no coverage")
-        return res, nearmap_views, nearmap_date, "no_coverage", views
-    _step_done("Nearmap vert")
-
     def classify_pack() -> tuple[dict, list]:
         pack_views = build_views(nearmap_views)
         out = _classify_pass(
@@ -2044,6 +2095,46 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
         out = gate_weak_rooftop_cell_claim(out)
         out = gate_weak_stealth_tower_claim(out)
         return out, pack_views
+
+    # SF-labeled tower at medium+ NAIP conf: NAIP provides the top-down context
+    # Vert would add; skip Vert and buy at most SF_TOWER_OBLIQUE_MAX obliques to
+    # confirm antenna gear without the full Vert + four-oblique pack.
+    if not nearmap_required and sf_tower_oblique_only_mode(
+        res, existing_site_type=existing_site_type
+    ):
+        _step_done("Nearmap Vert", "skipped (SF tower label — oblique-only mode)")
+        for ob_view in OBLIQUE_VIEWS[:SF_TOWER_OBLIQUE_MAX]:
+            ob_views, ob_date = fetch_nearmap_views(lat, lon, views=[ob_view])
+            if ob_views:
+                nearmap_views.update(ob_views)
+                nearmap_date = ob_date or nearmap_date
+                res, views = classify_pack()
+                if obliques_settled(res):
+                    _step_done(
+                        "Nearmap obliques",
+                        f"{ob_view} — locked, SF oblique-only done",
+                    )
+                    break
+            elif not nearmap_views:
+                _step_done("Nearmap oblique", "no coverage")
+                return res, nearmap_views, nearmap_date, "no_coverage", views
+        has_obliques = any(v in nearmap_views for v in OBLIQUE_VIEWS)
+        _step_done("classify (oblique-only)", _brief_pass_result(res))
+        return (
+            res,
+            nearmap_views,
+            nearmap_date,
+            "full" if has_obliques else "vert_only",
+            views,
+        )
+
+    vert_views, vert_date = fetch_nearmap_views(lat, lon, views=["Vert"])
+    nearmap_views.update(vert_views)
+    nearmap_date = vert_date or nearmap_date
+    if not nearmap_views:
+        _step_done("Nearmap vert", "no coverage")
+        return res, nearmap_views, nearmap_date, "no_coverage", views
+    _step_done("Nearmap vert")
 
     missing = [v for v in OBLIQUE_VIEWS if v not in nearmap_views]
     # Staggered obliques: buy the first one, and the rest only when the
