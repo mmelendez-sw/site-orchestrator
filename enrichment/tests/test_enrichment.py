@@ -1554,16 +1554,16 @@ class CostPolicyTests(unittest.TestCase):
         from enrichment.cost_policy import should_spend_second_nearmap
 
         unused = (39.0, -94.0)
-        kwargs = dict(
-            unused_point=unused,
-            skip_paid_imagery=False,
-            has_nearmap_key=True,
-            site_type="other",
-            site_confidence=0.9,
-            nearmap_tier="full",
-            rooftop_unlocked=False,
-            cell_equipment=False,
-        )
+        kwargs = {
+            "unused_point": unused,
+            "skip_paid_imagery": False,
+            "has_nearmap_key": True,
+            "site_type": "other",
+            "site_confidence": 0.9,
+            "nearmap_tier": "full",
+            "rooftop_unlocked": False,
+            "cell_equipment": False,
+        }
         self.assertFalse(should_spend_second_nearmap(**kwargs))
         kwargs["site_confidence"] = 0.8
         self.assertFalse(should_spend_second_nearmap(**kwargs))

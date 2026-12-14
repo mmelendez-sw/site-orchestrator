@@ -561,8 +561,10 @@ REVIEW_COLUMNS = (
     "Id", "review_reason", "Site_Street__c", "Site_City__c", "Site_State__c", "sf_lat", "sf_lng",
     "match_distance_m", "match_sources", "match_candidate_count", "match_runner_up_gap_m",
     "match_asr_number", "db_site_type", "classify_lat", "classify_lng", "registry_density",
-    "density_tier", "naip_confirm", "address_match", "registry_address", "registry_height_m", "naip_check", "naip_check_conf",
-    "naip_check_evidence", "naip_check_chip", "footprint_status", "footprint_distance_m", "naip_site_type", "gemini_cell_confidence", "cell_equipment_confidence",
+    "density_tier", "naip_confirm", "address_match", "registry_address", "registry_height_m",
+    "naip_check", "naip_check_conf", "naip_check_evidence", "naip_check_chip",
+    "footprint_status", "footprint_distance_m", "naip_site_type",
+    "gemini_cell_confidence", "cell_equipment_confidence",
     "dual_model_resolution", "holdout_reason", "audit_reason", "nearmap_views",
     "supplemental_sources", "cell_equipment_evidence", "chip_dir",
 )
@@ -715,7 +717,7 @@ def _proximity_hit(
     verbose: bool,
 ):
     """FCC/TowerSource lookup; reconnect once on a dropped ODBC link."""
-    kwargs = dict(max_m=max_m, address_lat=address_lat, address_lng=address_lng)
+    kwargs = {"max_m": max_m, "address_lat": address_lat, "address_lng": address_lng}
     try:
         return find_proximity_hit(_active_sql_cursor(cursor, sql_state), sf_lat, sf_lng, **kwargs)
     except Exception as exc:
@@ -990,7 +992,7 @@ def _stamp_registry_checks(
         progress.result(f"registry checks: address={base['address_match'] or '-'} naip={base['naip_check']}")
 
 
-def _prepare_site(
+def _prepare_site(  # noqa: C901
     site: dict[str, Any],
     *,
     cursor,
@@ -1386,7 +1388,11 @@ def _consistency_check(
         second = {"error": f"consistency_failed: {exc}"}
     again = _bucket(prep, second) if not second.get("error") else {"bucket": BUCKET_OTHER,
                                                                    "holdout_reason": second["error"]}
-    summary = f"{again.get('bucket')}:{again.get('update_site_type') or second.get('site_type') or ''}:{again.get('holdout_reason') or ''}"
+    summary = (
+        f"{again.get('bucket')}:"
+        f"{again.get('update_site_type') or second.get('site_type') or ''}:"
+        f"{again.get('holdout_reason') or ''}"
+    )
     agree = not second.get("error") and _second_pass_agrees(
         classified, second, again, str(base.get("update_site_type") or "")
     )
@@ -1421,7 +1427,7 @@ def _bucket(prep: PreparedSite, classified: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _classify_prepared(
+def _classify_prepared(  # noqa: C901
     prep: PreparedSite,
     *,
     classify_fn: Callable[..., dict[str, Any]],
@@ -1892,7 +1898,7 @@ def _hold_interrupts():
         signal.signal(signal.SIGINT, prior)
 
 
-def run_enrichment(
+def run_enrichment(  # noqa: C901
     *,
     sf_client,
     sql_connection=None,
@@ -2145,12 +2151,12 @@ def run_enrichment(
                 pending,
                 state,
                 workers=workers,
-                classify_kwargs=dict(
-                    classify_fn=classify,
-                    chip_dir=chip_dir,
-                    cluster_cache=[],
-                    reuse_chips_dirs=reuse_chips_dirs,
-                ),
+                classify_kwargs={
+                    "classify_fn": classify,
+                    "chip_dir": chip_dir,
+                    "cluster_cache": [],
+                    "reuse_chips_dirs": reuse_chips_dirs,
+                },
             )
         except KeyboardInterrupt:
             if verbose:

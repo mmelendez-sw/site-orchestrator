@@ -112,7 +112,7 @@ class FillFromLedgerTests(unittest.TestCase):
 
     def test_own_site_first_reserved_and_round_robin(self):
         losses = losses_from_pull_ledger(self._ledger())
-        self.assertEqual([l.lost_id for l in losses], ["J1", "J2", "J3", "D1"])
+        self.assertEqual([sw.lost_id for sw in losses], ["J1", "J2", "J3", "D1"])
         # J2 confirmed (own site), D1 confirmed, plus two pool rooftops.
         stock = [Stock("D1", "IL"), Stock("J2", "CO"), Stock("P_CO", "CO"), Stock("P_TX", "TX")]
         plan = plan_swaps(losses, stock)
@@ -147,7 +147,7 @@ class FillFromLedgerTests(unittest.TestCase):
         losses = [Loss("J1", JEREMY, "Jeremy Scott", "CO", "pull"),
                   Loss("J2", JEREMY, "Jeremy Scott", "CO", "pull")]
         kept, _stock, notes = filter_live(SF(), losses, [], POOL)
-        self.assertEqual([l.lost_id for l in kept], ["J1"])
+        self.assertEqual([sw.lost_id for sw in kept], ["J1"])
         self.assertIn("back with the rep", notes[0])
 
     def test_per_rep_summary(self):

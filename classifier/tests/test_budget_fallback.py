@@ -285,7 +285,7 @@ class BudgetCliTests(unittest.TestCase):
 # ------------------------------ Gemini fallback ------------------------------
 
 
-class _Overloaded(Exception):
+class _OverloadedError(Exception):
     def __init__(self, code: int = 503, msg: str = "503 UNAVAILABLE. high demand") -> None:
         super().__init__(msg)
         self.code = code
@@ -303,8 +303,8 @@ class GeminiStatusTests(unittest.TestCase):
         self.assertEqual(_gemini_http_status(Exception("429 RESOURCE_EXHAUSTED")), 429)
         self.assertEqual(_gemini_http_status(Exception("got 429 too many")), 429)
         self.assertEqual(_gemini_http_status(Exception("Quota RESOURCE_EXHAUSTED")), 429)
-        self.assertEqual(_gemini_http_status(_Overloaded(503, "boom")), 503)
-        self.assertEqual(_gemini_http_status(_Overloaded(429, "boom")), 429)
+        self.assertEqual(_gemini_http_status(_OverloadedError(503, "boom")), 503)
+        self.assertEqual(_gemini_http_status(_OverloadedError(429, "boom")), 429)
         self.assertIsNone(_gemini_http_status(Exception("400 INVALID_ARGUMENT")))
         self.assertIsNone(_gemini_http_status(Exception("site 15030 not found")))
         self.assertIsNone(_gemini_http_status(Exception("service temporarily unavailable")))
@@ -333,7 +333,7 @@ class GeminiFallbackTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.calls: list[tuple[str, object, object]] = []
-        self.primary_error: Exception | None = _Overloaded()
+        self.primary_error: Exception | None = _OverloadedError()
 
     def _fake(self, client, contents, *, model, config, retries=None):
         self.calls.append((model, config, retries))
@@ -374,7 +374,7 @@ class GeminiFallbackTests(unittest.TestCase):
         for value in ("", self.PRIMARY):
             self.calls.clear()
             with patch.dict(os.environ, {"GEMINI_FALLBACK_MODEL": value}):
-                with self.assertRaises(_Overloaded):
+                with self.assertRaises(_OverloadedError):
                     self._call()
             self.assertEqual([c[0] for c in self.calls], [self.PRIMARY])
 
@@ -415,7 +415,7 @@ class GeminiFallbackTests(unittest.TestCase):
         self._call()                                 # 1 failure
         self.primary_error = None
         self._call()                                 # success resets
-        self.primary_error = _Overloaded()
+        self.primary_error = _OverloadedError()
         self._call()                                 # 1 failure again: still closed
         self.calls.clear()
         self.primary_error = None

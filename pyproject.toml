@@ -15,9 +15,17 @@ line-length = 120
 extend-exclude = [".cursor"]
 
 [tool.ruff.lint]
-# F: real errors (undefined names, unused imports). E9: syntax errors.
-# I: import order. UP: modern syntax for the target Python.
-select = ["F", "E9", "I", "UP"]
+# F: real errors. E9: syntax. I: import order. UP: modern syntax.
+# E: pycodestyle. C4: comprehension style. N: naming. C901: complexity.
+select = ["F", "E9", "I", "UP", "E", "C4", "N", "C901"]
+
+[tool.ruff.lint.per-file-ignores]
+# Scripts manipulate sys.path before importing — intentional E402.
+"scripts/*.py" = ["E402"]
+
+[tool.ruff.lint.mccabe]
+# Classifier and pipeline functions are inherently complex; flag only extreme cases.
+max-complexity = 20
 
 [tool.ruff.lint.isort]
 known-first-party = ["classifier", "enrichment", "salesforce", "envutil", "paths"]

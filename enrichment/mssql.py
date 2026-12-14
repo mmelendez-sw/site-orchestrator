@@ -803,13 +803,13 @@ def select_from_candidate_rows(
     competitor_rows: Iterable[dict[str, Any]] = (),
 ) -> ProximityHit | None:
     """Turn raw FCC/TowerSource/competitor rows near a pin (and address) into one hit."""
-    common = dict(
-        pin_lat=lat,
-        pin_lng=lng,
-        max_m=max_m,
-        address_lat=address_lat,
-        address_lng=address_lng,
-    )
+    common = {
+        "pin_lat": lat,
+        "pin_lng": lng,
+        "max_m": max_m,
+        "address_lat": address_lat,
+        "address_lng": address_lng,
+    }
     hits = _hits_from_rows(
         fcc_rows,
         source=MATCH_SOURCE_FCC,
@@ -1040,7 +1040,10 @@ def registry_density_bulk(
             pass
         cursor.executemany(
             f"INSERT INTO {_DENSITY_POINTS} VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [(key, lat, lng, *_bbox(lat, lng, max_m=radius_m)) for key, (lat, lng) in items[start : start + chunk_size]],
+            [
+                (key, lat, lng, *_bbox(lat, lng, max_m=radius_m))
+                for key, (lat, lng) in items[start : start + chunk_size]
+            ],
         )
         cursor.execute(sql, float(radius_m) ** 2)
         for key, count in cursor.fetchall():

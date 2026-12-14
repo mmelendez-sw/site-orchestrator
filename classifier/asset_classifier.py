@@ -658,7 +658,7 @@ def confirm_rooftop_cell_on_detail(
     return res, True
 
 
-def confirm_rooftop_cell_with_claude(
+def confirm_rooftop_cell_with_claude(  # noqa: C901
     res: dict,
     clients: dict,
     views: list,

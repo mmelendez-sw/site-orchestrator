@@ -212,6 +212,9 @@ no inline default (the code decides what absence means); see the file.
 | `SF_DOMAIN` | `login` | salesforce/sf_client.py |
 | `SF_PASSWORD` | required | salesforce/sf_client.py |
 | `SF_SECURITY_TOKEN` | required | salesforce/sf_client.py |
+| `SF_TOWER_HIGH_CONF_SKIP` | off | classifier/asset_classifier.py |
+| `SF_TOWER_OBLIQUE_MAX` | `2` | classifier/asset_classifier.py |
+| `SF_TOWER_OBLIQUE_ONLY` | off | classifier/asset_classifier.py |
 | `SF_USERNAME` | required | salesforce/sf_client.py |
 | `SIGNALS` | on | enrichment/signals/__init__.py |
 | `SIGNALS_BULK_CHUNK` | `200` | enrichment/signals/uls.py |

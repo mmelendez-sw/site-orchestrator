@@ -64,7 +64,7 @@ def _load_model(checkpoint: Path, size: str) -> Any:
                 )
             import rfdetr
 
-            Model = getattr(rfdetr, _ALLOWED_SIZES[size])
+            Model = getattr(rfdetr, _ALLOWED_SIZES[size])  # noqa: N806
             logger.info("Loading detector checkpoint: %s", checkpoint)
             _model = Model(pretrain_weights=ckpt_str)
             _model_path = ckpt_str

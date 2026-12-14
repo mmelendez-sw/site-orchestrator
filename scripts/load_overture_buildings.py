@@ -194,8 +194,11 @@ def cmd_plan(args) -> int:
             print(f"  {k}/{len(items)} files ({time.time() - started:.0f}s)", flush=True)
     out = release_dir(release) / "rowgroup_plan.json"
     out.write_text(json.dumps(plan), encoding="utf-8")
-    print(f"release {release}: {len(items)} files, {len(plan)} row groups, "
-          f"{sum(p['rows'] for p in plan):,} buildings, {sum(p['bytes'] for p in plan) / 1e9:.1f} GB compressed -> {out}")
+    print(
+        f"release {release}: {len(items)} files, {len(plan)} row groups, "
+        f"{sum(p['rows'] for p in plan):,} buildings, "
+        f"{sum(p['bytes'] for p in plan) / 1e9:.1f} GB compressed -> {out}"
+    )
     return 0
 
 

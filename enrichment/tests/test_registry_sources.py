@@ -337,8 +337,8 @@ class RegistryCheckTests(unittest.TestCase):
         from enrichment.registry_checks import naip_registry_check
 
         geo = {"crs": "EPSG:32616", "x_min": 0, "x_max": 120, "y_min": 0, "y_max": 120, "chip_m": 120}
-        with patch("classifier.imagery.fetch_chip", return_value=(Image.new("RGB", (200, 200)), {"image_date": "2023-06-01"}, geo)) as chip,              patch("classifier.asset_classifier._call_gemini_json",
-                   return_value={"structure_at_ring": "tower", "confidence": 0.9, "evidence": "lattice shadow"}) as call:
+        with patch("classifier.imagery.fetch_chip", return_value=(Image.new("RGB", (200, 200)), {"image_date": "2023-06-01"}, geo)) as chip,              patch("classifier.asset_classifier._call_gemini_json",  # noqa: E501
+                   return_value={"structure_at_ring": "tower", "confidence": 0.9, "evidence": "lattice shadow"}) as call:  # noqa: E501
             got = naip_registry_check(43.0, -89.0, client=object())
         chip.assert_called_once_with(43.0, -89.0, 120.0)
         self.assertEqual(call.call_count, 1)

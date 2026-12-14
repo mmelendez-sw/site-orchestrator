@@ -211,8 +211,8 @@ def plan_swaps(
         (s for s in stock if s.site_id not in used_stock),
         key=lambda s: s.source == "bridge",
     )
-    open_losses = [l for l in losses if l.lost_id not in used_losses]
-    owed_ids = {l.lost_id[:15] for l in open_losses}
+    open_losses = [sw for sw in losses if sw.lost_id not in used_losses]
+    owed_ids = {sw.lost_id[:15] for sw in open_losses}
     plan: list[dict[str, str]] = []
     for loss in _round_robin(open_losses):
         if limit is not None and sum(r["status"] == "planned" for r in plan) >= limit:
@@ -254,14 +254,14 @@ def per_rep_summary(
     owed: Sequence[Loss], ledger: Sequence[dict], plan: Sequence[dict]
 ) -> dict[str, dict[str, int]]:
     """owed / filled (ledger) / planned (this run) / open, per rep name."""
-    names = {l.rep_owner_id[:15]: l.rep_name for l in owed}
+    names = {sw.rep_owner_id[:15]: sw.rep_name for sw in owed}
     out: dict[str, dict[str, int]] = {}
 
     def bucket(owner_id: str) -> dict[str, int]:
         name = names.get(owner_id[:15]) or owner_id
         return out.setdefault(name, {"owed": 0, "filled": 0, "planned": 0, "open": 0})
 
-    for loss in {l.lost_id: l for l in owed}.values():
+    for loss in {sw.lost_id: sw for sw in owed}.values():
         bucket(loss.rep_owner_id)["owed"] += 1
     for row in ledger:
         bucket(row["rep_owner_id"])["filled"] += 1
@@ -315,14 +315,14 @@ def filter_live(
     """Drop losses / stock whose live Salesforce state no longer fits."""
     notes: list[str] = []
     live_loss = _query_by_ids(
-        sf, "SELECT Id, OwnerId, Stage__c FROM Site__c", [l.lost_id for l in losses]
+        sf, "SELECT Id, OwnerId, Stage__c FROM Site__c", [sw.lost_id for sw in losses]
     )
     live_stock = _query_by_ids(
         sf,
         "SELECT Id, OwnerId, Stage__c, Site_Type__c FROM Site__c",
         [s.site_id for s in stock],
     )
-    rep_ids = sorted({l.rep_owner_id for l in losses})
+    rep_ids = sorted({sw.rep_owner_id for sw in losses})
     active = {
         rec["Id"][:15]
         for chunk in _chunks(rep_ids)
@@ -414,10 +414,10 @@ def main() -> int:
 
     rows = list(iter_audit_rows(runs_dir()))
     losses = losses_from_pull_ledger(read_pull_ledger(swaps_dir() / PULL_LEDGER_CSV))
-    pulled = {l.lost_id for l in losses}
-    losses += [l for l in collect_losses(rows, pool_owner_id) if l.lost_id not in pulled]
+    pulled = {sw.lost_id for sw in losses}
+    losses += [sw for sw in collect_losses(rows, pool_owner_id) if sw.lost_id not in pulled]
     if reps:
-        losses = [l for l in losses if l.rep_name.lower() in reps]
+        losses = [sw for sw in losses if sw.rep_name.lower() in reps]
     stock = collect_stock(rows, pool_owner_id)
     ledger_path = swaps_dir() / LEDGER_CSV
     bridge = (os.environ.get("SWAP_BRIDGE") or "").strip().lower() in {"1", "true", "yes"}
@@ -425,7 +425,7 @@ def main() -> int:
     used_losses = {r["lost_id"] for r in ledger}
     used_stock = {r["replacement_id"] for r in ledger}
     print(
-        f"owed slots: {len(losses)} (already filled {len(used_losses & {l.lost_id for l in losses})}) | "
+        f"owed slots: {len(losses)} (already filled {len(used_losses & {sw.lost_id for sw in losses})}) | "
         f"verified pool rooftops: {len(stock)} (already given {len(used_stock & {s.site_id for s in stock})})",
         flush=True,
     )
@@ -437,7 +437,7 @@ def main() -> int:
         print(f"bridge stock (non-ConnectX rooftops): {len(extra)}", flush=True)
         stock = stock + extra  # audit stock first: matching prefers it
     losses_all = list(losses)
-    losses = [l for l in losses if l.lost_id not in used_losses]
+    losses = [sw for sw in losses if sw.lost_id not in used_losses]
     stock = [s for s in stock if s.site_id not in used_stock]
     losses, stock, notes = filter_live(sf, losses, stock, pool_owner_id)
     for note in notes:
