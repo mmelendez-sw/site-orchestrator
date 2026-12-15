@@ -2545,6 +2545,7 @@ class ConfirmRooftopTests(unittest.TestCase):
         self.assertEqual(decision["update_site_type"], "Small Cell")
 
     def test_process_site_confirms_hvac_only_rooftop(self):
+        from unittest.mock import patch
         from enrichment.constants import PROXIMITY_MAX_M
         from enrichment.pipeline import _process_site
 
@@ -2556,21 +2557,22 @@ class ConfirmRooftopTests(unittest.TestCase):
                 "cell_equipment_confidence": 0.2,
             }
 
-        with tempfile.TemporaryDirectory() as tmp:
-            row = _process_site(
-                {
-                    "Id": "a0ZROOF000000003",
-                    "Site_Latitude__c": 43.0,
-                    "Site_Longitude__c": -89.0,
-                    "Site_Type__c": "Rooftop",
-                },
-                cursor=None,
-                max_m=PROXIMITY_MAX_M,
-                skip_classify=False,
-                classify_fn=classify,
-                chip_dir=Path(tmp),
-                verbose=False,
-            )
+        with patch.dict(os.environ, {"CONFIRM_ROOFTOP": "1"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                row = _process_site(
+                    {
+                        "Id": "a0ZROOF000000003",
+                        "Site_Latitude__c": 43.0,
+                        "Site_Longitude__c": -89.0,
+                        "Site_Type__c": "Rooftop",
+                    },
+                    cursor=None,
+                    max_m=PROXIMITY_MAX_M,
+                    skip_classify=False,
+                    classify_fn=classify,
+                    chip_dir=Path(tmp),
+                    verbose=False,
+                )
         self.assertEqual(row["bucket"], BUCKET_POTENTIAL_UPDATE)
         self.assertEqual(row["update_site_type"], "Rooftop")
         self.assertEqual(row["naip_cell_equipment"], False)
@@ -2591,6 +2593,7 @@ class ConfirmRooftopTests(unittest.TestCase):
             self.assertEqual(decision["update_site_type"], "")
 
     def test_process_site_skips_proximity_and_confirms(self):
+        from unittest.mock import patch
         from enrichment.constants import PROXIMITY_MAX_M
         from enrichment.pipeline import _process_site
 
@@ -2601,27 +2604,29 @@ class ConfirmRooftopTests(unittest.TestCase):
             def execute(self, *_args, **_kwargs):
                 raise AssertionError("confirm_rooftop must not query FCC/TowerSource")
 
-        with tempfile.TemporaryDirectory() as tmp:
-            row = _process_site(
-                {
-                    "Id": "a0ZROOF000000001",
-                    "Site_Latitude__c": 43.0,
-                    "Site_Longitude__c": -89.0,
-                    "Site_Type__c": "Rooftop",
-                },
-                cursor=BoomCursor(),
-                max_m=PROXIMITY_MAX_M,
-                skip_classify=False,
-                classify_fn=classify,
-                chip_dir=Path(tmp),
-                verbose=False,
-            )
+        with patch.dict(os.environ, {"CONFIRM_ROOFTOP": "1"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                row = _process_site(
+                    {
+                        "Id": "a0ZROOF000000001",
+                        "Site_Latitude__c": 43.0,
+                        "Site_Longitude__c": -89.0,
+                        "Site_Type__c": "Rooftop",
+                    },
+                    cursor=BoomCursor(),
+                    max_m=PROXIMITY_MAX_M,
+                    skip_classify=False,
+                    classify_fn=classify,
+                    chip_dir=Path(tmp),
+                    verbose=False,
+                )
         self.assertEqual(row["bucket"], BUCKET_POTENTIAL_UPDATE)
         self.assertEqual(row["update_site_type"], "Rooftop")
         self.assertEqual(row["match_source"], MATCH_SOURCE_NONE)
         self.assertEqual(row["holdout_reason"], "naip_rooftop_confirm")
 
     def test_confirm_does_not_reuse_cluster(self):
+        from unittest.mock import patch
         from enrichment.constants import PROXIMITY_MAX_M
         from enrichment.pipeline import _process_site
 
@@ -2638,26 +2643,28 @@ class ConfirmRooftopTests(unittest.TestCase):
                 "classified": {"site_type": "other", "site_confidence": 0.9},
             }
         ]
-        with tempfile.TemporaryDirectory() as tmp:
-            row = _process_site(
-                {
-                    "Id": "a0ZROOF000000002",
-                    "Site_Latitude__c": 43.0,
-                    "Site_Longitude__c": -89.0,
-                    "Site_Type__c": "Rooftop",
-                },
-                cursor=None,
-                max_m=PROXIMITY_MAX_M,
-                skip_classify=False,
-                classify_fn=classify,
-                chip_dir=Path(tmp),
-                verbose=False,
-                cluster_cache=cache,
-            )
+        with patch.dict(os.environ, {"CONFIRM_ROOFTOP": "1"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                row = _process_site(
+                    {
+                        "Id": "a0ZROOF000000002",
+                        "Site_Latitude__c": 43.0,
+                        "Site_Longitude__c": -89.0,
+                        "Site_Type__c": "Rooftop",
+                    },
+                    cursor=None,
+                    max_m=PROXIMITY_MAX_M,
+                    skip_classify=False,
+                    classify_fn=classify,
+                    chip_dir=Path(tmp),
+                    verbose=False,
+                    cluster_cache=cache,
+                )
         self.assertEqual(calls["n"], 1)
         self.assertEqual(row["update_site_type"], "Rooftop")
 
     def test_confirm_existing_rooftop_skips_sql(self):
+        from unittest.mock import patch
         from enrichment.constants import PROXIMITY_MAX_M
         from enrichment.pipeline import _process_site
 
@@ -2668,22 +2675,23 @@ class ConfirmRooftopTests(unittest.TestCase):
             def execute(self, *_args, **_kwargs):
                 raise AssertionError("rooftop confirm_existing must not query FCC")
 
-        with tempfile.TemporaryDirectory() as tmp:
-            row = _process_site(
-                {
-                    "Id": "a0ZROOF000000010",
-                    "Site_Latitude__c": 43.0,
-                    "Site_Longitude__c": -89.0,
-                    "Site_Type__c": "Rooftop",
-                    "Stage__c": "Outreach - Verified",
-                },
-                cursor=BoomCursor(),
-                max_m=PROXIMITY_MAX_M,
-                skip_classify=False,
-                classify_fn=classify,
-                chip_dir=Path(tmp),
-                verbose=False,
-            )
+        with patch.dict(os.environ, {"CONFIRM_ROOFTOP": "1"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                row = _process_site(
+                    {
+                        "Id": "a0ZROOF000000010",
+                        "Site_Latitude__c": 43.0,
+                        "Site_Longitude__c": -89.0,
+                        "Site_Type__c": "Rooftop",
+                        "Stage__c": "Outreach - Verified",
+                    },
+                    cursor=BoomCursor(),
+                    max_m=PROXIMITY_MAX_M,
+                    skip_classify=False,
+                    classify_fn=classify,
+                    chip_dir=Path(tmp),
+                    verbose=False,
+                )
         self.assertEqual(row["bucket"], BUCKET_POTENTIAL_UPDATE)
         self.assertEqual(row["update_site_type"], "Rooftop")
         self.assertEqual(row["holdout_reason"], "naip_rooftop_confirm")

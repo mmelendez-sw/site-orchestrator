@@ -52,6 +52,7 @@ no inline default (the code decides what absence means); see the file.
 | `COMPETITOR_SOURCE` | on | enrichment/mssql.py |
 | `COMPETITOR_VERIFIED_SOURCE` | unset | enrichment/bucketing.py |
 | `CONFIRM_CONSISTENCY` | on | enrichment/pipeline.py |
+| `CONFIRM_ROOFTOP` | off | enrichment/pipeline.py |
 | `CONSISTENCY_BUYS_SIDES` | on | enrichment/pipeline.py |
 | `DB_ONLY` | off | enrichment/__main__.py |
 | `DB_ONLY_ON_STRUCTURE_M` | `10` | enrichment/constants.py |

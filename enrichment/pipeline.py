@@ -246,7 +246,14 @@ def apply_queue_window(
 
 
 def _use_rooftop_confirm(site: dict[str, Any]) -> bool:
-    """Sites already typed as Rooftop (or non-tower) use the NAIP-first presence path."""
+    """Presence-only rooftop path — only when CONFIRM_ROOFTOP=1 is explicitly set.
+
+    Standard ICEMAN runs always use the full cell-equipment classification path
+    regardless of an existing Site_Type__c. Set CONFIRM_ROOFTOP=1 only for
+    dedicated building-presence audit runs (ConnectX / CONFIRM_EXISTING).
+    """
+    if not env_flag("CONFIRM_ROOFTOP", False):
+        return False
     site_type = str(site.get("Site_Type__c") or "").strip()
     return bool(site_type) and not is_sales_tower_type(site_type)
 
