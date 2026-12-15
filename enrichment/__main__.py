@@ -109,7 +109,6 @@ def limit_source(
 LIMIT_SOURCE = limit_source(dotenv_values(ROOT / ".env"))
 load_dotenv(ROOT / ".env")
 
-from enrichment.constants import DEFAULT_STAGE_FILTER  # noqa: E402
 from enrichment.naip_classify import resolve_reuse_chips_dirs  # noqa: E402
 from enrichment.outputs import (  # noqa: E402
     holdout_ids_from_run_specs,

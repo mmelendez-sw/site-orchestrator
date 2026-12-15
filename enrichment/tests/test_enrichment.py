@@ -2546,6 +2546,7 @@ class ConfirmRooftopTests(unittest.TestCase):
 
     def test_process_site_confirms_hvac_only_rooftop(self):
         from unittest.mock import patch
+
         from enrichment.constants import PROXIMITY_MAX_M
         from enrichment.pipeline import _process_site
 
@@ -2594,6 +2595,7 @@ class ConfirmRooftopTests(unittest.TestCase):
 
     def test_process_site_skips_proximity_and_confirms(self):
         from unittest.mock import patch
+
         from enrichment.constants import PROXIMITY_MAX_M
         from enrichment.pipeline import _process_site
 
@@ -2627,6 +2629,7 @@ class ConfirmRooftopTests(unittest.TestCase):
 
     def test_confirm_does_not_reuse_cluster(self):
         from unittest.mock import patch
+
         from enrichment.constants import PROXIMITY_MAX_M
         from enrichment.pipeline import _process_site
 
@@ -2665,6 +2668,7 @@ class ConfirmRooftopTests(unittest.TestCase):
 
     def test_confirm_existing_rooftop_skips_sql(self):
         from unittest.mock import patch
+
         from enrichment.constants import PROXIMITY_MAX_M
         from enrichment.pipeline import _process_site
 
