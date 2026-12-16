@@ -6,16 +6,12 @@ in the Salesforce queue either way. Optional env: STATES, STAGES,
 LIMIT, OFFSET, SKIP_FROM, IDS, CARRIER_LIKE, METRO_CLASSIFICATION,
 OWNERS, OWNERS_EXCLUDE, SITE_TYPE, LLM_CLASSIFIED, APPLY, DEQUEUE_HOLDOUTS, RUN_DIR, VERBOSE,
 RERUN_SITES_FROM, RERUN_HOLDOUTS_FROM, REUSE_CHIPS_FROM, DB_ONLY,
-CONFIRM_ROOFTOP, CONFIRM_EXISTING, CONNECTX_AUDIT, APPLY_EXISTING.
+CONFIRM_ROOFTOP, CONNECTX_AUDIT, APPLY_EXISTING.
 Set APPLY=0 to classify without Salesforce writes.
 Set CONFIRM_ROOFTOP=1 to audit rooftops with a building-roof check (no
 cell-gear bar, no Claude). NAIP first; Nearmap only if that fails.
 Success keeps the existing Site_Type (blank → Rooftop). Inconclusive →
 no Salesforce write.
-Set CONFIRM_EXISTING=1 for Outreach - Verified sales-typed sites: rooftop
-picklist rows use that NAIP-then-Nearmap confirm; tower picklist rows use
-FCC/NAIP/Nearmap. Failures are left unchanged. Defaults: any owner, no
-metro, any Site_Type.
 Set CONNECTX_AUDIT=1 to re-verify ConnectX rooftops still owned by a rep
 (OwnerId is not the Site Acquisition Team; stages New/Unreviewed,
 Enhanced/Unreviewed, Outreach, Outreach - Verified). Full FCC/NAIP/Nearmap/
@@ -36,8 +32,8 @@ Set DB_ONLY=1 to skip all imagery. Unique FCC/TowerSource hits ≤25 m
 (or the nearest structure ≤10 m from the pin, DB_ONLY_ON_STRUCTURE_M) write Site_Type, coords
 and LLM_Classified=true (no LLM_Holdout). A site that already has a Site_Type keeps it and its pin; the
 hit only marks it verified. Misses get only LLM_Last_Attempted_Date__c, so
-they stay in the imagery queue. Near misses are listed in review_queue.csv. Default DB-only stages: New/Unreviewed,
-Enhanced/Unreviewed, Outreach, Outreach - Verified, Marketing (any owner).
+they stay in the imagery queue. Near misses are listed in review_queue.csv. Default stage: Outreach - Verified
+(any owner).
 Override stages with STAGES or LEAD_STAGES (comma-separated).
 Owner__c and Metro_Classification__c are not filtered by default. Set
 OWNERS (comma list, e.g. Site Acquisition Team,Marketing Campaign) or
@@ -126,7 +122,6 @@ from envutil import env_flag  # noqa: E402
 from paths import ensure_data_layout, runs_dir  # noqa: E402
 from salesforce.sf_client import SalesforceClient  # noqa: E402
 
-_RETIRED_DELAYS = ("GEMINI_DELAY_S", "CLAUDE_DELAY_S")
 _SQL_SKIP_SPEC = "sql"
 
 
@@ -211,13 +206,6 @@ def main() -> int:  # noqa: C901
         reuse_chips_dirs = resolve_reuse_chips_dirs(reuse_from, runs_root=runs_dir())
         print(
             f"  reuse chips from {len(reuse_chips_dirs)} folder(s) (no Nearmap fetch)",
-            flush=True,
-        )
-    retired = [name for name in _RETIRED_DELAYS if os.environ.get(name)]
-    if retired:
-        print(
-            f"  note: {', '.join(retired)} no longer used — pacing is GEMINI_RPM / "
-            "CLAUDE_RPM shared across CLASSIFY_WORKERS",
             flush=True,
         )
     skip_from = _csv_env("SKIP_FROM")

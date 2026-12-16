@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 import os
 import tempfile
 import threading
@@ -20,6 +21,18 @@ from classifier.views import is_oblique_label, is_top_down_label, trim_views_for
 
 SITE_LAT, SITE_LON = 40.0, -74.0
 MAPILLARY_TOKEN = "MLY|secret-mapillary-token-123"
+
+
+def destination_point(lat: float, lon: float, distance_m: float, bearing_deg: float) -> tuple[float, float]:
+    """Point ``distance_m`` from (lat, lon) along ``bearing_deg`` (fixture for synthetic sites)."""
+    d = distance_m / base.EARTH_RADIUS_M
+    b = math.radians(bearing_deg)
+    p1, l1 = math.radians(lat), math.radians(lon)
+    p2 = math.asin(math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * math.cos(b))
+    l2 = l1 + math.atan2(math.sin(b) * math.sin(d) * math.cos(p1),
+                         math.cos(d) - math.sin(p1) * math.sin(p2))
+    return math.degrees(p2), (math.degrees(l2) + 540.0) % 360.0 - 180.0
+
 
 SOURCE_ENV = (
     "SUPPLEMENTAL_IMAGERY",
@@ -110,7 +123,7 @@ class GeometryTests(SourcesTestCase):
         self.assertAlmostEqual(base.initial_bearing_deg(0, 0, -1, 0), 180.0, places=6)
 
     def test_destination_round_trip(self):
-        lat, lon = base.destination_point(SITE_LAT, SITE_LON, 40.0, 135.0)
+        lat, lon = destination_point(SITE_LAT, SITE_LON, 40.0, 135.0)
         self.assertAlmostEqual(base.haversine_m(SITE_LAT, SITE_LON, lat, lon), 40.0, delta=0.01)
         self.assertAlmostEqual(base.initial_bearing_deg(SITE_LAT, SITE_LON, lat, lon), 135.0, delta=0.01)
 
@@ -169,7 +182,7 @@ def mly_image(image_id: str, dist: float, approach: float, *, heading_offset: fl
               captured_ms: int = 1_717_200_000_000, pano: bool = False, computed: bool = True):
     """Image ``dist`` m from the site on bearing ``approach`` (site -> camera),
     pointing at the site (+ ``heading_offset``)."""
-    lat, lon = base.destination_point(SITE_LAT, SITE_LON, dist, approach)
+    lat, lon = destination_point(SITE_LAT, SITE_LON, dist, approach)
     heading = ((approach + 180.0) + heading_offset) % 360.0
     image = {
         "id": image_id,

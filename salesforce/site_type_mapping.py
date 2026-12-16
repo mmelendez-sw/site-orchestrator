@@ -1,8 +1,7 @@
-"""Map classifier + permit signals to Salesforce Site_Type__c picklist values."""
+"""Map classifier output and registry labels to Salesforce Site_Type__c picklist values."""
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 TOWER_SUBTYPE_VALUES: tuple[str, ...] = (
@@ -41,21 +40,6 @@ SITE_TYPE_TO_SF: dict[str, str] = {
     "billboard": "Billboard",
 }
 
-PERMIT_SITE_TYPE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bmonopole\b", re.I), "Monopole"),
-    (re.compile(r"\bguyed\b", re.I), "Guyed Tower"),
-    (re.compile(r"\b(self[\s-]?support|lattice)\b", re.I), "Self Support / Lattice Tower"),
-    (re.compile(r"\bstealth\b", re.I), "Stealth"),
-    (re.compile(r"\bsteeple\b", re.I), "Steeple"),
-    (re.compile(r"\bwater[\s-]?tower\b", re.I), "Water Tower"),
-    (re.compile(r"\bsilo\b", re.I), "Silo"),
-    (re.compile(r"\bflagpole\b", re.I), "Flagpole"),
-    (re.compile(r"\bsmokestack\b", re.I), "Smokestack"),
-    (re.compile(r"\bsmall[\s-]?cell\b", re.I), "Small Cell"),
-    (re.compile(r"\bdas\b", re.I), "DAS"),
-    (re.compile(r"\brooftop\b", re.I), "Rooftop"),
-)
-
 
 def is_sales_tower_type(value: str | None) -> bool:
     """True when Salesforce Site_Type__c is a ground-tower picklist value."""
@@ -88,35 +72,6 @@ def normalize_tower_subtype(value: Any) -> str | None:
     return None
 
 
-def site_type_from_permit_text(text: str | None) -> str | None:
-    if not text:
-        return None
-    for pattern, sf_value in PERMIT_SITE_TYPE_PATTERNS:
-        if pattern.search(text):
-            return sf_value
-    return None
-
-
-def site_type_from_permit_metadata(metadata: dict[str, Any] | None) -> str | None:
-    if not metadata:
-        return None
-    chunks: list[str] = []
-    for key in (
-        "description",
-        "work_description",
-        "permit_description",
-        "project_description",
-        "remarks",
-        "notes",
-        "permit_type",
-        "type",
-    ):
-        value = metadata.get(key)
-        if value:
-            chunks.append(str(value))
-    return site_type_from_permit_text(" ".join(chunks))
-
-
 def cell_equipment_confirmed(value: Any) -> bool:
     """Return True when classifier positively identified cellular equipment."""
     if value is True:
@@ -130,10 +85,9 @@ def cell_equipment_confirmed(value: Any) -> bool:
 def map_site_type_for_upload(
     classified: dict[str, Any] | None = None,
     *,
-    permit_metadata: dict[str, Any] | None = None,
     explicit_site_type: str | None = None,
 ) -> str:
-    """Resolve Salesforce Site_Type__c from classifier output and permit hints.
+    """Resolve Salesforce Site_Type__c from classifier output.
 
     Rooftop uploads as "Rooftop" only when cell_equipment was positively identified;
     otherwise Site Type is left blank (record may still upload).
@@ -142,39 +96,20 @@ def map_site_type_for_upload(
         return explicit_site_type
 
     classified = classified or {}
-    permit_hint = site_type_from_permit_metadata(permit_metadata)
-
     raw_site_type = str(classified.get("site_type") or "").strip().lower()
-    tower_subtype = normalize_tower_subtype(classified.get("tower_subtype"))
 
     if raw_site_type == "tower":
-        if tower_subtype and tower_subtype not in {None, "unclear"}:
-            return TOWER_SUBTYPE_TO_SF[tower_subtype]
-        if permit_hint and permit_hint not in {"Rooftop", "Small Cell", "DAS"}:
-            return permit_hint
-        if tower_subtype:
-            return TOWER_SUBTYPE_TO_SF[tower_subtype]
-        return TOWER_SUBTYPE_TO_SF["unclear"]
-
+        # Unknown or "unclear" subtype: generic lattice tower.
+        tower_subtype = normalize_tower_subtype(classified.get("tower_subtype"))
+        return TOWER_SUBTYPE_TO_SF[tower_subtype or "unclear"]
     if raw_site_type == "rooftop":
-        if not cell_equipment_confirmed(classified.get("cell_equipment")):
-            return ""
-        return "Rooftop"
-
+        return "Rooftop" if cell_equipment_confirmed(classified.get("cell_equipment")) else ""
     if raw_site_type in SITE_TYPE_TO_SF:
-        mapped = SITE_TYPE_TO_SF[raw_site_type]
-        if raw_site_type == "other" and permit_hint:
-            return permit_hint
-        return mapped
+        return SITE_TYPE_TO_SF[raw_site_type]
 
-    if permit_hint:
-        return permit_hint
-
-    if raw_site_type in {value.lower() for value in _all_sf_site_types()}:
-        for sf_value in _all_sf_site_types():
-            if sf_value.lower() == raw_site_type:
-                return sf_value
-    return ""
+    # Any other label: match the Salesforce picklist case-insensitively, else blank.
+    known = {value.lower(): value for value in _all_sf_site_types()}
+    return known.get(raw_site_type, "")
 
 
 # FCC ASR Structure_Type codes (FCCComprehensiveTowerData).

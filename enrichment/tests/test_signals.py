@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import enrichment.signals as signals
-from enrichment.signals import opencellid, osm_antenna, uls
+from enrichment.signals import osm_antenna, uls
 
 KEY = "SECRETKEY123"
 
@@ -89,7 +89,6 @@ class _Base(unittest.TestCase):
     def setUp(self):
         signals.reset_warnings()
         uls.reset_table_state()
-        opencellid.reset_state(rpm=0)
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         env = {
@@ -284,7 +283,7 @@ class UlsLookupTests(_Base):
             uls.lookup(FakeCursor(error=RuntimeError("deadlock")), self.LAT, self.LON)
 
 
-# ----------------------------------------------------------------- OpenCelliD
+# ------------------------------------------------------------------ http stub
 
 
 class _Resp:
@@ -301,73 +300,11 @@ class _Resp:
         return False
 
 
-class OpenCellIdTests(_Base):
-    LAT, LON = 40.0, -75.0
+# ------------------------------------------------------------------ rate limiter
 
-    def test_disabled_without_key(self):
-        self.assertFalse(opencellid.enabled())
-        with mock.patch("urllib.request.urlopen") as urlopen:
-            self.assertIsNone(opencellid.lookup(self.LAT, self.LON))
-        urlopen.assert_not_called()
 
-    def test_parse_cells(self):
-        payload = {"count": 2, "cells": [{"lat": 40.001, "lon": -75.0, "radio": "LTE"}, {"lat": "x"}]}
-        cells = opencellid.parse_cells(payload)
-        self.assertEqual(len(cells), 1)
-        self.assertEqual(opencellid.parse_cells({"count": 0, "cells": []}), [])
-        self.assertEqual(opencellid.parse_cells({"error": "Cell not found", "code": 1}), [])
-        with self.assertRaises(opencellid.OpenCellIdError):
-            opencellid.parse_cells({"error": "BBOX too big", "code": 3})
-
-    def test_bbox_under_api_limit(self):
-        a, b, c, d = opencellid.query_bbox(40.0, -75.0, 5000)
-        from enrichment.geo import haversine_meters
-
-        h = haversine_meters(a, b, c, b)
-        w = haversine_meters(a, b, a, d)
-        self.assertLess(h * w, opencellid.MAX_BBOX_AREA_M2)
-
-    def test_lookup_count_nearest_and_cache_hit(self):
-        payload = {"count": 3, "cells": [
-            {"lat": _meters_north(self.LAT, 50), "lon": self.LON},
-            {"lat": _meters_north(self.LAT, 250), "lon": self.LON},
-            {"lat": _meters_north(self.LAT, 299.9), "lon": self.LON + 0.002},  # corner, outside radius
-        ]}
-        with mock.patch.dict(os.environ, {"OPENCELLID_API_KEY": KEY}), \
-                mock.patch("urllib.request.urlopen", return_value=_Resp(payload)) as urlopen:
-            out = opencellid.lookup(self.LAT, self.LON, radius_m=300)
-            again = opencellid.lookup(self.LAT, self.LON, radius_m=300)
-        self.assertEqual(out["opencellid_count"], 2)
-        self.assertAlmostEqual(out["opencellid_nearest_m"], 50.0, delta=0.3)
-        self.assertEqual(out, again)
-        self.assertEqual(urlopen.call_count, 1)
-        url = urlopen.call_args[0][0].full_url
-        self.assertIn("BBOX=", url)
-        self.assertIn("format=json", url)
-        cached = list((Path(self._tmp.name) / "cache" / "opencellid").glob("*.json"))
-        self.assertEqual(len(cached), 1)
-        self.assertNotIn(KEY, cached[0].read_text(encoding="utf-8"))
-
-    def test_key_redacted_in_errors_and_logs(self):
-        err = urllib.error.HTTPError(
-            f"https://opencellid.org/cell/getInArea?key={KEY}", 401, "Unauthorized", {},
-            io.BytesIO(f'{{"error":"API Key not known: {KEY}","code":2}}'.encode()),
-        )
-        # Test the opencellid module directly (source removed from active pipeline)
-        with mock.patch.dict(os.environ, {"OPENCELLID_API_KEY": KEY}), \
-                mock.patch("urllib.request.urlopen", side_effect=err):
-            with self.assertLogs("enrichment.signals", level="DEBUG") as logs:
-                with self.assertRaises(opencellid.OpenCellIdError) as cm:
-                    opencellid.lookup(self.LAT, self.LON)
-            self.assertFalse(opencellid.enabled())  # disabled after 401
-        text = str(cm.exception) + "\n".join(logs.output)
-        self.assertNotIn(KEY, text)
-        self.assertIn("***", text)
-
-    def test_redact_handles_url_encoding(self):
-        self.assertEqual(opencellid.redact("k=a%2Bb and a+b", key="a+b"), "k=*** and ***")
-
-    def test_rate_limiter_spacing(self):
+class RateLimiterTests(unittest.TestCase):
+    def test_spacing(self):
         now = [0.0]
         slept = []
         lim = signals.RateLimiter(30, clock=lambda: now[0], sleep=slept.append)
@@ -441,7 +378,6 @@ class StrengthAndEnvTests(_Base):
         self.assertEqual(s({"uls_count": 0, "osm_antenna_count": 0}, {"uls", "osm"}), "none")
         self.assertEqual(s({"uls_nearest_m": 25.0, "uls_count": 1}, {"uls"}), "strong")
         self.assertEqual(s({"uls_nearest_m": 31.0, "uls_count": 1}, {"uls"}), "weak")
-        self.assertEqual(s({"opencellid_count": 3, "opencellid_nearest_m": 5.0}, {"opencellid"}), "weak")
         self.assertEqual(s({"osm_antenna_count": 1, signals.OSM_TELECOM_NEAREST_KEY: 12.0}, {"osm"}), "strong")
         self.assertEqual(s({"osm_antenna_count": 1, signals.OSM_TELECOM_NEAREST_KEY: ""}, {"osm"}), "weak")
         with mock.patch.dict(os.environ, {"ULS_STRONG_M": "40"}):
@@ -455,7 +391,7 @@ class StrengthAndEnvTests(_Base):
 
     def test_sources_parsing(self):
         cases = {
-            "": ("uls",),  # OSM is opt-in (flaky); opencellid removed
+            "": ("uls",),  # OSM is opt-in (flaky)
             "osm": ("osm",),
             " OSM , uls ,bogus": ("uls", "osm"),
         }
@@ -482,7 +418,6 @@ class CollectTests(_Base):
         self.assertEqual(tuple(row), signals.SIGNAL_COLUMNS)
         self.assertEqual(row["uls_count"], 1)
         self.assertEqual(row["uls_call_signs"], "WROOF")
-        self.assertEqual(row["opencellid_count"], "")  # no key
         self.assertEqual(row["osm_antenna_count"], 0)
         self.assertEqual(row["signal_strength"], "strong")
 

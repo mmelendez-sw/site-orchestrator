@@ -175,8 +175,8 @@ def base_child_env(parent: dict[str, str]) -> dict[str, str]:
 
 
 # --profile free: classify with no new Nearmap spend using every free source
-# (saved / cached Nearmap, footprint pin check, Mapillary, ULS + OpenCelliD
-# signals) and the consistency check on imagery-only confirms.
+# (saved / cached Nearmap, footprint pin check, Mapillary, ULS signals) and the
+# consistency check on imagery-only confirms.
 FREE_PROFILE_ENV = {
     "NAIP_ONLY": "1",
     "SAVED_NEARMAP_CHIPS": "1",
@@ -188,7 +188,7 @@ FREE_PROFILE_ENV = {
     "MAPILLARY_MAX_VIEWS": "3",
     "MODEL_MAX_STREET_VIEWS": "3",
     "SIGNALS": "1",
-    "SIGNALS_SOURCES": "uls,opencellid",
+    "SIGNALS_SOURCES": "uls",
 }
 PROFILES = {"free": FREE_PROFILE_ENV}
 

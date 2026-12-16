@@ -45,7 +45,6 @@ from classifier.prompts import (
     CELL_GEAR_KIND_VALUES,
     CLAIMED_SITE_TOWER_CONFIRM_NOTE,
     CLASSIFICATION_PROMPT,
-    DETAIL_CROP_NOTE,
     EQUIPMENT_RECHECK_PROMPT,
     GEMINI_SCAN_SCHEMA,
     INPUT_CONFIDENCE_PROMPTS,
@@ -120,10 +119,8 @@ TIER_CONF_MEDIUM = env_float("TIER_CONF_MEDIUM", 0.6)
 # Rooftop cell_equipment_confidence bar for early-stop / Claude skip (matches
 # enrichment MIN_ROOFTOP_CELL_CONFIDENCE). Below this → keep fetching / escalate.
 ROOFTOP_CELL_CONF_MIN = env_float("ROOFTOP_CELL_CONF_MIN", 0.75)
-# Stale NAIP cannot early-stop Nearmap for rooftops (equipment may post-date the chip),
-# unless confidence is at/above this override (definitive NAIP-only identification).
+# NAIP older than this cannot justify skipping Nearmap for an OSM-empty site.
 NAIP_MAX_AGE_YEARS = env_float("NAIP_MAX_AGE_YEARS", 2)
-NAIP_AGE_HIGH_CONF_OVERRIDE = env_float("NAIP_AGE_HIGH_CONF_OVERRIDE", 0.85)
 GEMINI_MODEL = env_str("GEMINI_MODEL", "gemini-3-flash-preview")
 # Cheap NAIP screen; promote to GEMINI_MODEL for tower/rooftop/unclear/weak other.
 GEMINI_SCREEN_MODEL = env_str("GEMINI_SCREEN_MODEL", "gemini-3.5-flash-lite")
@@ -176,15 +173,6 @@ NEARMAP_STAGGER_OBLIQUES = _env_flag("NEARMAP_STAGGER_OBLIQUES", default="1")
 INPUT_CONFIDENCE_LEVELS = ("high", "medium", "low")
 # Per-run chip folder (set by enrichment.naip_classify for each run).
 CHIP_DIR = Path("chips")
-
-# SF-label tower shortcuts (both off by default).
-# SF_TOWER_HIGH_CONF_SKIP=1: treat an SF tower label as a trusted DB-equivalent
-#   for the NAIP-lock skip when NAIP >= GEMINI_SOLO_CELL_CONF, cell=true.
-# SF_TOWER_OBLIQUE_ONLY=1: for SF-labeled towers at medium NAIP conf, skip Vert
-#   and buy at most SF_TOWER_OBLIQUE_MAX obliques (default 2) instead of Vert + 4.
-SF_TOWER_HIGH_CONF_SKIP = _env_flag("SF_TOWER_HIGH_CONF_SKIP")
-SF_TOWER_OBLIQUE_ONLY = _env_flag("SF_TOWER_OBLIQUE_ONLY")
-SF_TOWER_OBLIQUE_MAX = max(1, int(env_float("SF_TOWER_OBLIQUE_MAX", 2)))
 
 
 def fetch_chip(lat: float, lon: float, chip_m: float | None = None):
@@ -292,18 +280,8 @@ def normalize_model_result(res: dict) -> dict:
 
 
 def build_classification_prompt(row) -> str:
-    """Assemble the full classification prompt from base + label + source trust."""
+    """Base classification prompt plus the input-confidence note for this row."""
     prompt = TOWER_ONLY_CLASSIFICATION_PROMPT if TOWER_ONLY else CLASSIFICATION_PROMPT
-    label_hint = str(row.get("label", "")).strip().lower()
-    if label_hint == "stealth":
-        prompt += (
-            "\n\nNOTE: This site is tagged STEALTH. Expect a disguised mast "
-            "(monopalm, monopine, canister shroud) or a tower integrated into "
-            "a building (steeple, clock tower, faux facade, corner tower "
-            "block). Do not dismiss a too-tall palm/pine, a tall narrow "
-            "shadow, or a tower block as merely a tree or architecture "
-            "unless clearly non-telecom."
-        )
     prompt += INPUT_CONFIDENCE_PROMPTS[normalize_input_confidence(
         row.get("input_confidence"))]
     return prompt
@@ -583,79 +561,6 @@ def enforce_rooftop_cell_requires_box(res: dict, views: list | None = None) -> d
     normalize_model_result(res)
     _step_done("box gate", "cell cleared (box required)")
     return res
-
-
-ROOFTOP_CROP_STRICT_CONF = env_float("ROOFTOP_CROP_STRICT_CONF", 0.80)
-_CROP_HEDGE_CUES = (
-    "appear", "consistent with", "resembl", "suggest", "could be", "looks like",
-    "what looks", "possibly", "possible", "likely", "may be", "might be", "seems",
-)
-
-
-def _strict_rooftop_crop_yes(claude_res: dict) -> bool:
-    """A Claude crop 'yes' a rooftop write can rest on.
-
-    The 2026-10-08 spot check found agree_crop rooftops whose box sat on HVAC
-    wells, bulkheads and rooftop units, confirmed with "appears consistent
-    with sector panels". Require confidence >= ROOFTOP_CROP_STRICT_CONF, a
-    named gear kind, and evidence without hedging.
-    """
-    conf = normalize_confidence(claude_res.get("cell_equipment_confidence"))
-    if conf is None or conf < ROOFTOP_CROP_STRICT_CONF:
-        return False
-    kind = str(claude_res.get("cell_gear_kind") or "").strip().lower()
-    if kind in {"", "unclear", "none"}:
-        return False
-    text = str(claude_res.get("cell_equipment_evidence") or "").lower()
-    return not any(cue in text for cue in _CROP_HEDGE_CUES)
-
-
-def confirm_rooftop_cell_on_detail(
-    res: dict,
-    clients: dict,
-    detail_views: list,
-    *,
-    gemini_box,
-    gemini_view: str,
-) -> tuple[dict, bool]:
-    """Claude re-judges a disputed rooftop on a zoom-21 close-up of Gemini's box.
-
-    Only a strict crop yes (``_strict_rooftop_crop_yes``) counts. The close-up
-    has its own pixel frame, so the written box stays Gemini's box on the
-    standard view it came from: offset and box gates keep working unchanged.
-    Anything else leaves ``res`` as it was. Returns (res, agreed).
-    """
-    if not detail_views or clients.get("claude") is None or not gemini_box:
-        return res, False
-    claude_res = classify_site(
-        "claude",
-        clients,
-        detail_views,
-        prompt=cell_confirm_prompt("rooftop", used_crop=True) + DETAIL_CROP_NOTE,
-        claude_model=CLAUDE_ESCALATION_MODEL,
-    )
-    if claude_res.get("cell_equipment") is not True or not _strict_rooftop_crop_yes(claude_res):
-        prior = str(res.get("cell_equipment_evidence") or "").strip()
-        note = f"zoom-21 close-up: Claude {claude_res.get('cell_equipment')}"
-        res["cell_equipment_evidence"] = f"{prior} | {note}".strip(" |")
-        _step_done("dual-model cell", "close-up not confirmed")
-        return res, False
-    res["cell_equipment"] = True
-    res["cell_equipment_confidence"] = claude_res.get("cell_equipment_confidence")
-    res["cell_equipment_evidence"] = (
-        f"zoom-21 close-up: {claude_res.get('cell_equipment_evidence') or ''}"
-    ).strip()
-    res["cell_gear_kind"] = claude_res.get("cell_gear_kind")
-    res["asset_box_2d"] = gemini_box
-    res["asset_view"] = gemini_view
-    res["gemini_cell_equipment"] = True
-    res["claude_cell_equipment"] = True
-    res["claude_dual_mode"] = "detail_zoom21"
-    res["cell_models_agree"] = True
-    res["dual_model_resolution"] = "agree_crop"
-    normalize_model_result(res)
-    _step_done("dual-model cell", "agree (zoom-21 close-up)")
-    return res, True
 
 
 def confirm_rooftop_cell_with_claude(  # noqa: C901
@@ -958,20 +863,12 @@ def confirm_rooftop_cell_with_claude(  # noqa: C901
 
     # Claude says true.
     crop_conf = normalize_confidence(claude_res.get("cell_equipment_confidence"))
-    # ROOFTOP_CROP_STRICT=1 is an experiment, off by default: on 42 Salesforce-
-    # labelled agree_crop rooftops every answer (36 real, 6 no-site) used hedged
-    # wording, so the rule rejected real sites without separating the wrong ones.
-    crop_strict = (
-        not (used_crop and site == "rooftop")
-        or not _env_flag("ROOFTOP_CROP_STRICT", default="0")
-        or _strict_rooftop_crop_yes(claude_res)
-    )
     if (
         used_crop
         and site == "rooftop"
         and all_views
         and crop_conf is not None
-        and (crop_conf < ROOFTOP_CELL_CONF_MIN or not crop_strict)
+        and crop_conf < ROOFTOP_CELL_CONF_MIN
     ):
         # A hesitant crop yes (e.g. 0.7) would sit under the write bar for
         # good: let Claude search all views once and keep the stronger answer.
@@ -1000,14 +897,6 @@ def confirm_rooftop_cell_with_claude(  # noqa: C901
             normalize_model_result(res)
             _step_done("dual-model cell", "low crop yes -> localize agree")
             return res, "claude", True
-    if not crop_strict:
-        # Hedged / unnamed / low-confidence crop yes and no clean localize: hold out.
-        weak = dict(claude_res)
-        weak["cell_equipment"] = None
-        weak["cell_equipment_evidence"] = (
-            f"{claude_res.get('cell_equipment_evidence') or ''} | crop yes too weak to write"
-        ).strip(" |")
-        return _apply_claude_veto(weak, reason="hedged crop yes")
     if used_crop:
         # Keep Gemini's box/coords; Claude only confirmed the crop contents.
         if claude_res.get("cell_equipment_confidence") is not None:
@@ -1640,32 +1529,6 @@ def db_backed_naip_tower_skip_nearmap_reason(
     return "DB-hit NAIP tower medium+ cell decided"
 
 
-def rooftop_naip_cell_skip_nearmap_reason(
-    res: dict, naip_age_years: float | None = None
-) -> str | None:
-    """Skip Nearmap when NAIP already locked rooftop cell at the empty-chip lock.
-
-    Off unless NAIP_ROOFTOP_SKIP=1: NAIP (60 cm) cannot resolve rooftop panels.
-    On the 2026-10-08 Outreach-Verified run 40 of 83 unconfirmed rooftops took
-    this skip (Gemini >= 0.9 on NAIP), Claude then vetoed 36 of them on the
-    same NAIP chip, and with no Nearmap obliques they could never confirm.
-    """
-    if not _env_flag("NAIP_ROOFTOP_SKIP", default="0"):
-        return None
-    if not _is_rooftop(res):
-        return None
-    if res.get("cell_equipment") is not True:
-        return None
-    cell_conf = normalize_confidence(res.get("cell_equipment_confidence"))
-    if cell_conf is None or cell_conf < EMPTY_CHIP_LOCK_CONF:
-        return None
-    if site_confidence_band(res) == "low":
-        return None
-    if naip_age_blocks_early_stop(res, naip_age_years):
-        return None
-    return f"NAIP rooftop cell conf>={EMPTY_CHIP_LOCK_CONF:g}"
-
-
 def naip_empty_osm_skip_nearmap_reason(
     res: dict,
     *,
@@ -1700,49 +1563,6 @@ def naip_empty_osm_skip_nearmap_reason(
     return "NAIP empty + OSM no building/tower"
 
 
-def sf_tower_naip_lock_reason(
-    res: dict, *, existing_site_type: str | None = None
-) -> str | None:
-    """Skip all Nearmap when SF tower label + NAIP locked at the Gemini solo bar.
-
-    Treats Site_Type__c as a trusted source (equivalent to FCC/TowerSource) for
-    the NAIP-lock skip. Only fires with SF_TOWER_HIGH_CONF_SKIP=1.
-    """
-    if not SF_TOWER_HIGH_CONF_SKIP:
-        return None
-    if not existing_site_type:
-        return None
-    from salesforce.site_type_mapping import is_sales_tower_type
-    if not is_sales_tower_type(existing_site_type):
-        return None
-    if not should_skip_claude_for_gemini_tower(res):
-        return None
-    return f"SF tower label ({existing_site_type}) + NAIP lock conf>={GEMINI_SOLO_CELL_CONF:g}"
-
-
-def sf_tower_oblique_only_mode(
-    res: dict, *, existing_site_type: str | None = None
-) -> bool:
-    """True when this site should skip Vert and buy at most SF_TOWER_OBLIQUE_MAX obliques.
-
-    For SF-labeled tower sites at medium+ NAIP confidence, NAIP already provides
-    the top-down context Vert would add. One or two obliques then confirm antenna
-    gear without buying the full Vert + four-oblique pack.
-
-    Only active with SF_TOWER_OBLIQUE_ONLY=1.
-    """
-    if not SF_TOWER_OBLIQUE_ONLY:
-        return False
-    if not existing_site_type:
-        return False
-    from salesforce.site_type_mapping import is_sales_tower_type
-    if not is_sales_tower_type(existing_site_type):
-        return False
-    if str(res.get("site_type") or "").strip().lower() != "tower":
-        return False
-    return site_confidence_band(res) != "low"
-
-
 def skip_nearmap_after_naip_reason(
     res: dict,
     *,
@@ -1750,28 +1570,16 @@ def skip_nearmap_after_naip_reason(
     osm_tower: bool = False,
     osm_info: dict | None = None,
     naip_age_years: float | None = None,
-    existing_site_type: str | None = None,
 ) -> str | None:
-    """First skip-Nearmap reason after the NAIP pass, else None.
-
-    NEARMAP_ALWAYS=1 (re-reviews of held-out sites) never skips.
-    """
-    if _env_flag("NEARMAP_ALWAYS", default="0"):
-        return None
+    """First skip-Nearmap reason after the NAIP pass, else None."""
     locked = locked_gemini_tower_skip_nearmap_reason(
         res, db_backed=db_backed, osm_tower=osm_tower
     )
     if locked:
         return locked
-    sf_lock = sf_tower_naip_lock_reason(res, existing_site_type=existing_site_type)
-    if sf_lock:
-        return sf_lock
     medium = db_backed_naip_tower_skip_nearmap_reason(res, db_backed=db_backed)
     if medium:
         return medium
-    roof = rooftop_naip_cell_skip_nearmap_reason(res, naip_age_years)
-    if roof:
-        return roof
     return naip_empty_osm_skip_nearmap_reason(
         res,
         db_backed=db_backed,
@@ -1783,49 +1591,10 @@ def skip_nearmap_after_naip_reason(
 def rooftop_requires_nearmap_tiers(res: dict) -> bool:
     """True when the remaining rooftop path should fetch Vert + obliques.
 
-    Locked NAIP rooftop cell (>= EMPTY_CHIP_LOCK_CONF) skips earlier via
-    rooftop_naip_cell_skip_nearmap_reason. Callers that reach this point
-    still need paid imagery for facade confirmation.
+    Callers that reach this point still need paid imagery for facade
+    confirmation.
     """
     return _is_rooftop(res)
-
-
-def naip_age_blocks_early_stop(
-    res: dict,
-    naip_age_years: float | None,
-    *,
-    max_age_years: float | None = None,
-    high_conf_override: float | None = None,
-) -> bool:
-    """True when stale NAIP must not early-stop Nearmap (rooftop equipment risk).
-
-    Towers can still stop on old NAIP. Rooftops on imagery older than
-    NAIP_MAX_AGE_YEARS continue to Nearmap, unless confidence is at/above
-    NAIP_AGE_HIGH_CONF_OVERRIDE (definitive asset ID on NAIP alone).
-    Early-stop still also requires tier_confident_stop (equipment decided).
-    Note: classify_with_tiers skips Nearmap for rooftops only when NAIP
-    cell is already locked; stale NAIP still continues via this gate.
-    """
-    if naip_age_years is None:
-        return False
-    try:
-        age = float(naip_age_years)
-    except (TypeError, ValueError):
-        return False
-    limit = NAIP_MAX_AGE_YEARS if max_age_years is None else float(max_age_years)
-    if age <= limit:
-        return False
-    if not _is_rooftop(res):
-        return False
-    conf = normalize_confidence(res.get("site_confidence"))
-    override = (
-        NAIP_AGE_HIGH_CONF_OVERRIDE
-        if high_conf_override is None
-        else float(high_conf_override)
-    )
-    if conf is not None and conf >= override:
-        return False
-    return True
 
 
 def _has_nearmap_context(res: dict) -> bool:
@@ -2014,6 +1783,17 @@ def locked_gemini_tower_skip_nearmap_reason(
     return None
 
 
+# Site types the escalation in enrichment/naip_classify.py may buy more sides for.
+# Shared by both places so the first pass and the escalation agree on which calls
+# the escalation judges.
+ESCALATED_SITE_TYPES = frozenset({"rooftop", "tower", "other"})
+
+
+def escalation_judges(res: dict) -> bool:
+    """Would the escalation judge this call, and so may buy more Nearmap sides?"""
+    return str(res.get("site_type") or "").strip().lower() in ESCALATED_SITE_TYPES
+
+
 def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
                         provider: str, clients: dict, prompt: str,
                         input_confidence: str,
@@ -2022,7 +1802,7 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
                         db_backed: bool = False,
                         osm_tower: bool = False,
                         nearmap_required: bool = False,
-                        existing_site_type: str | None = None) -> tuple[dict, dict, str | None, str, list]:
+                        obliques_after_confirm: bool = False) -> tuple[dict, dict, str | None, str, list]:
     """NAIP screen, then Nearmap Vert+obliques unless a cheaper lock applies.
 
     Skip paid imagery when: a DB-backed NAIP tower already decided cell at
@@ -2031,6 +1811,13 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
     Gemini lock; or there is no API key. Remaining claimed sites and weaker
     rooftops still buy Vert+obliques. ``nearmap_required`` (a NAIP-only call
     the write gate held out) never skips.
+
+    ``obliques_after_confirm``: buy nothing past North here when the call is one the
+    escalation judges (``escalation_judges``). The caller confirms Vert + North with
+    Claude, then buys each further side one at a time and stops once the write gate
+    accepts the call (see ``naip_classify``). Any other call keeps the old first
+    pass. The no-coverage fallback below still buys the remaining sides, since there
+    is nothing to judge.
     """
     nearmap_views: dict = {}
     nearmap_date = None
@@ -2045,7 +1832,6 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
 
     skip = None if nearmap_required else skip_nearmap_after_naip_reason(
         res, db_backed=db_backed, osm_tower=False, naip_age_years=naip_age_years,
-        existing_site_type=existing_site_type,
     )
     if skip:
         _step_done("Nearmap skipped", skip)
@@ -2067,7 +1853,6 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
             osm_tower=osm_tower,
             osm_info=osm_info,
             naip_age_years=naip_age_years,
-            existing_site_type=existing_site_type,
         )
         if skip:
             _step_done("Nearmap skipped", skip)
@@ -2096,38 +1881,6 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
         out = gate_weak_stealth_tower_claim(out)
         return out, pack_views
 
-    # SF-labeled tower at medium+ NAIP conf: NAIP provides the top-down context
-    # Vert would add; skip Vert and buy at most SF_TOWER_OBLIQUE_MAX obliques to
-    # confirm antenna gear without the full Vert + four-oblique pack.
-    if not nearmap_required and sf_tower_oblique_only_mode(
-        res, existing_site_type=existing_site_type
-    ):
-        _step_done("Nearmap Vert", "skipped (SF tower label — oblique-only mode)")
-        for ob_view in OBLIQUE_VIEWS[:SF_TOWER_OBLIQUE_MAX]:
-            ob_views, ob_date = fetch_nearmap_views(lat, lon, views=[ob_view])
-            if ob_views:
-                nearmap_views.update(ob_views)
-                nearmap_date = ob_date or nearmap_date
-                res, views = classify_pack()
-                if obliques_settled(res):
-                    _step_done(
-                        "Nearmap obliques",
-                        f"{ob_view} — locked, SF oblique-only done",
-                    )
-                    break
-            elif not nearmap_views:
-                _step_done("Nearmap oblique", "no coverage")
-                return res, nearmap_views, nearmap_date, "no_coverage", views
-        has_obliques = any(v in nearmap_views for v in OBLIQUE_VIEWS)
-        _step_done("classify (oblique-only)", _brief_pass_result(res))
-        return (
-            res,
-            nearmap_views,
-            nearmap_date,
-            "full" if has_obliques else "vert_only",
-            views,
-        )
-
     vert_views, vert_date = fetch_nearmap_views(lat, lon, views=["Vert"])
     nearmap_views.update(vert_views)
     nearmap_date = vert_date or nearmap_date
@@ -2152,6 +1905,10 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
         nearmap_date = ob_date or nearmap_date
         rest = []
     res, views = classify_pack()
+    # obliques_after_confirm: a call the escalation judges leaves the rest to it (one
+    # side at a time, after Claude's confirm). Any other call buys the rest here, as
+    # before, because nothing later would look at it.
+    rest = [] if obliques_after_confirm and escalation_judges(res) else rest
     # One more side at a time, re-classifying after each, until the call locks.
     for i, view in enumerate(rest):
         if obliques_settled(res):

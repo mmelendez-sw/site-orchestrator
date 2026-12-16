@@ -7,7 +7,6 @@ and returns the parsed JSON reply.
 Pacing: every call waits on a process-wide limiter (``GEMINI_RPM`` /
 ``CLAUDE_RPM``). A 429/503 puts the whole limiter into cooldown, so parallel
 classify workers back off together instead of each hammering the quota.
-This replaces the old fixed ``GEMINI_DELAY_S`` sleep after every site.
 """
 
 from __future__ import annotations

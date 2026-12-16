@@ -250,12 +250,22 @@ def _use_rooftop_confirm(site: dict[str, Any]) -> bool:
 
     Standard ICEMAN runs always use the full cell-equipment classification path
     regardless of an existing Site_Type__c. Set CONFIRM_ROOFTOP=1 only for
-    dedicated building-presence audit runs (ConnectX / CONFIRM_EXISTING).
+    dedicated building-presence audit runs (ConnectX).
     """
     if not env_flag("CONFIRM_ROOFTOP", False):
         return False
     site_type = str(site.get("Site_Type__c") or "").strip()
     return bool(site_type) and not is_sales_tower_type(site_type)
+
+
+def _leave_failures_for(sites: Iterable[dict[str, Any]]) -> bool:
+    """True when this run leaves failed sites unchanged instead of dequeuing them.
+
+    Only the presence-only path (CONFIRM_ROOFTOP=1) does that. A typed
+    Site_Type__c alone does not: a standard run classifies typed sites in full,
+    so their failures are dequeued and failed Salesforce writes retry as holdouts.
+    """
+    return any(_use_rooftop_confirm(site) for site in sites)
 
 
 # --------------------------------- queue ------------------------------------
@@ -738,7 +748,7 @@ def _prefetch_proximity(
 def _prefetch_signals(
     sites: list[dict[str, Any]], sql_state: dict[str, Any], *, verbose: bool
 ) -> dict[str, dict[str, Any]]:
-    """Tier-0 evidence (FCC ULS, OpenCelliD, OSM antenna tags) when SIGNALS=1."""
+    """Tier-0 evidence (FCC ULS, OSM antenna tags) when SIGNALS=1."""
     from enrichment.signals import collect_signals_bulk, signals_enabled
 
     if not sites or not signals_enabled():
@@ -1048,8 +1058,14 @@ def _prepare_site(  # noqa: C901
         and getattr(hit, "sources", "") == MATCH_SOURCE_COMPETITOR
         and not competitor_verified_source()
     )
+    # A typed Rooftop is retyped from the registry only on a distinct hit; a
+    # cluster (other registry structures nearby) goes to imagery instead.
+    typed_rooftop = not db_only and str(site.get("Site_Type__c") or "").strip() == "Rooftop"
     skip_reason = None if competitor_only else auto_skip_classify_reason(
-        hit, force=db_only, on_structure_m=DB_ONLY_ON_STRUCTURE_M if db_only else AUTO_SKIP_ON_STRUCTURE_M
+        hit,
+        force=db_only,
+        on_structure_m=DB_ONLY_ON_STRUCTURE_M if db_only else AUTO_SKIP_ON_STRUCTURE_M,
+        allow_on_structure_cluster=not typed_rooftop,
     )
     existing = {
         "existing_site_type": str(site.get("Site_Type__c") or "").strip(),
@@ -1355,6 +1371,30 @@ def _consistency_check(
     return held
 
 
+def _write_gate_accepts_for(prep: PreparedSite) -> Callable[[dict[str, Any]], bool]:
+    """The write gate for one site as a yes/no, used to stop buying oblique sides.
+
+    Same decision as the write itself (``_bucket``): ``potential_update`` means
+    the gate would write this call. The consistency pass that runs after the
+    classify call is not part of it; the retry loop in ``_classify_prepared``
+    still buys a side when that pass disagrees. A failed gate check answers no,
+    so a stop never comes from an error.
+    """
+
+    def accepts(classified: dict[str, Any]) -> bool:
+        try:
+            return _bucket(prep, classified).get("bucket") == BUCKET_POTENTIAL_UPDATE
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "write gate check failed for %s; buying the next side: %s",
+                prep.site.get("Id"),
+                exc,
+            )
+            return False
+
+    return accepts
+
+
 def _bucket(prep: PreparedSite, classified: dict[str, Any]) -> dict[str, Any]:
     if prep.rooftop_confirm:
         return naip_rooftop_confirm_decision(
@@ -1421,10 +1461,11 @@ def _classify_prepared(  # noqa: C901
         ),
         "reuse_chips_dirs": reuse_chips_dirs or None,
         "site_state": str(prep.site.get("Site_State__c") or "").strip().upper() or None,
-        "existing_site_type": str(prep.site.get("Site_Type__c") or "").strip(),
     }
     if prep.rooftop_confirm:
         kwargs["presence_only"] = True
+    if not prep.rooftop_confirm and env_flag("OBLIQUE_STOP_ON_CLASSIFIED", True):
+        kwargs["write_gate_accepts"] = _write_gate_accepts_for(prep)
     try:
         classified = _call_classify(classify_fn, kwargs)
     except Exception as exc:  # noqa: BLE001
@@ -1883,9 +1924,9 @@ def run_enrichment(  # noqa: C901
     true until a later flip. Failed Salesforce writes retry once with
     LLM_Classified=false and LLM_Holdout=true.
 
-    Sites with an existing Site_Type use the rooftop presence path
-    (NAIP-first, Nearmap on fail) for non-tower types, or the full FCC/NAIP/
-    Nearmap classify path for tower types. Failures are left unchanged.
+    Sites with an existing Site_Type take the full FCC/NAIP/Nearmap classify
+    path, unless CONFIRM_ROOFTOP=1 routes non-tower types to the rooftop
+    presence path (NAIP-first, Nearmap on fail). Failures are left unchanged.
 
     ``workers`` (default ``CLASSIFY_WORKERS``) classify imagery in parallel.
     """
@@ -1972,9 +2013,8 @@ def run_enrichment(  # noqa: C901
             progress.step(f"processing {len(sites)} of {queued}{suffix}")
 
         sql_state["cursor"] = sql_connection.cursor() if sql_connection is not None else None
-        # Pre-typed sites (existing Site_Type__c) stay on the confirm path —
-        # their failures are left unchanged rather than dequeued.
-        leave_failures = any(str(s.get("Site_Type__c") or "").strip() for s in sites)
+        # Presence-only (CONFIRM_ROOFTOP=1) sites leave their failures unchanged.
+        leave_failures = _leave_failures_for(sites)
         if apply:
             sink = SiteSink(run_dir.name)
             sink.begin({"sites": len(sites), "apply_enabled": 1})

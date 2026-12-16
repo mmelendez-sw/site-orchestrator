@@ -1,11 +1,10 @@
-"""Tests for Site_Type__c mapping from classifier and permit text."""
+"""Tests for Site_Type__c mapping from classifier output and registry labels."""
 
 from salesforce.site_type_mapping import (
     is_sales_tower_type,
     map_site_type_for_upload,
     normalize_tower_subtype,
     site_type_from_db_asset_type,
-    site_type_from_permit_text,
 )
 
 
@@ -50,15 +49,17 @@ def test_map_rooftop_requires_cell_equipment():
     )
 
 
-def test_permit_text_fallback_for_tower_without_subtype():
-    assert map_site_type_for_upload(
-        {"site_type": "tower", "tower_subtype": "unclear"},
-        permit_metadata={"description": "Install new monopole wireless facility"},
-    ) == "Monopole"
-
-
-def test_site_type_from_permit_text_small_cell():
-    assert site_type_from_permit_text("5G small cell on utility pole") == "Small Cell"
+def test_map_unknown_and_picklist_fallbacks():
+    assert map_site_type_for_upload({"site_type": "tower"}) == "Self Support / Lattice Tower"
+    assert (
+        map_site_type_for_upload({"site_type": "tower", "tower_subtype": "unclear"})
+        == "Self Support / Lattice Tower"
+    )
+    assert map_site_type_for_upload({"site_type": "other"}) == "Equipment Only"
+    assert map_site_type_for_upload({"site_type": "Monopole"}) == "Monopole"
+    assert map_site_type_for_upload({"site_type": "nonsense"}) == ""
+    assert map_site_type_for_upload(None) == ""
+    assert map_site_type_for_upload(explicit_site_type="DAS") == "DAS"
 
 
 def test_db_asset_type_maps_to_sf():

@@ -74,6 +74,18 @@ class StructureGroupingTests(unittest.TestCase):
         # Imagery runs keep the 5 m rule: this cluster still gets imagery.
         self.assertIsNone(auto_skip_classify_reason(hit, force=True))
 
+    def test_distinct_only_drops_the_on_structure_cluster_skip(self):
+        # Pin 3 m from one tower, a second structure 7 m further out: a cluster.
+        cluster = _select(fcc=[_fcc(1, 3, "A"), _fcc(2, 10, "B")])
+        self.assertEqual(cluster.candidate_count, 2)
+        self.assertIn("on-structure", auto_skip_classify_reason(cluster, force=True) or "")
+        self.assertIsNone(
+            auto_skip_classify_reason(cluster, force=True, allow_on_structure_cluster=False))
+        # A lone structure on the pin is a distinct hit, so it still skips.
+        lone = _select(fcc=[_fcc(1, 3, "A")])
+        self.assertIsNotNone(
+            auto_skip_classify_reason(lone, force=True, allow_on_structure_cluster=False))
+
     def test_shared_asr_merges_even_when_coordinates_disagree(self):
         hit = _select(fcc=[_fcc(1, 3, "1226799", "TOWER")], ts=[_ts(1, 22, "1226799", "Guyed")])
         self.assertEqual(hit.candidate_count, 1)
@@ -147,6 +159,52 @@ class RegistryOnlyRunTests(unittest.TestCase):
                 cursor=cursor, max_m=PROXIMITY_MAX_M, skip_classify=False, db_only=True,
                 classify_fn=classify_fn or boom, chip_dir=Path(tmp), verbose=False,
             )
+
+    def _process_imagery(self, cursor, classify_fn, **site):
+        # Imagery run (db_only=False): a registry hit may skip classification.
+        from enrichment.pipeline import _process_site
+
+        with tempfile.TemporaryDirectory() as tmp:
+            return _process_site(
+                {"Id": "a0ZREG0000000002", "Site_Latitude__c": PIN[0], "Site_Longitude__c": PIN[1], **site},
+                cursor=cursor, max_m=PROXIMITY_MAX_M, skip_classify=False, db_only=False,
+                classify_fn=classify_fn, chip_dir=Path(tmp), verbose=False,
+            )
+
+    def test_typed_rooftop_cluster_goes_to_imagery(self):
+        calls = {"n": 0}
+
+        def classify(**_kwargs):
+            calls["n"] += 1
+            return {"site_type": "rooftop", "site_confidence": 0.8}
+
+        self._process_imagery(_RegistryCursor(fcc=[_fcc(1, 3, "A"), _fcc(2, 10, "B")]),
+                              classify, Site_Type__c="Rooftop")
+        self.assertEqual(calls["n"], 1)
+
+    def test_typed_rooftop_unique_hit_still_skips_imagery(self):
+        calls = {"n": 0}
+
+        def classify(**_kwargs):
+            calls["n"] += 1
+            return {"site_type": "rooftop", "site_confidence": 0.8}
+
+        row = self._process_imagery(_RegistryCursor(fcc=[_fcc(1, 3, "A")]),
+                                    classify, Site_Type__c="Rooftop")
+        self.assertEqual(calls["n"], 0)
+        self.assertEqual(row["holdout_reason"], "skip_classify_db_hit")
+
+    def test_typed_tower_cluster_keeps_the_on_structure_skip(self):
+        calls = {"n": 0}
+
+        def classify(**_kwargs):
+            calls["n"] += 1
+            return {"site_type": "tower", "site_confidence": 0.8}
+
+        row = self._process_imagery(_RegistryCursor(fcc=[_fcc(1, 3, "A"), _fcc(2, 10, "B")]),
+                                    classify, Site_Type__c="Monopole")
+        self.assertEqual(calls["n"], 0)
+        self.assertEqual(row["holdout_reason"], "skip_classify_db_hit")
 
     def _naip_tower(self, **kwargs):
         # The production NAIP-only Gemini tower lock, as naip_classify returns it.

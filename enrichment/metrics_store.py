@@ -371,17 +371,3 @@ def processed_ids() -> set[str]:
 def delete_all_site_outcomes(cursor) -> None:
     """Empty the site fact table. Run headers stay; caller reloads sites."""
     cursor.execute("DELETE FROM dbo.EnrichmentSiteOutcome")
-
-
-def delete_run(run_id: str) -> None:
-    """Remove one run header and its site rows from Azure SQL."""
-    rid = str(run_id or "").strip()
-    if not rid:
-        raise ValueError("run_id is required")
-
-    def drop(cursor) -> None:
-        cursor.execute("DELETE FROM dbo.EnrichmentSiteOutcome WHERE RunId = ?", rid)
-        cursor.execute("DELETE FROM dbo.EnrichmentRun WHERE RunId = ?", rid)
-
-    _with_connection(drop, ensure=False)
-    logger.info("metrics SQL deleted run_id=%s", rid)

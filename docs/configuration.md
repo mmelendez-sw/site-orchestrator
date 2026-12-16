@@ -59,7 +59,6 @@ no inline default (the code decides what absence means); see the file.
 | `DENSITY_RURAL_MAX` | `3` | enrichment/constants.py |
 | `DENSITY_SUBURBAN_MAX` | `12` | enrichment/constants.py |
 | `DEQUEUE_HOLDOUTS` | computed | enrichment/__main__.py |
-| `DETAIL_ZOOM_CROP` | off | enrichment/naip_classify.py |
 | `DETECTOR_HIGH_SCORE` | `0.6` | enrichment/detector_route.py |
 | `DETECTOR_INFER_THOLD` | `0.25` | enrichment/detector_route.py |
 | `DETECTOR_LOW_SCORE` | `0.2` | enrichment/detector_route.py |
@@ -123,20 +122,15 @@ no inline default (the code decides what absence means); see the file.
 | `MODEL_IMAGE_MAX_PX` | `768` | classifier/views.py |
 | `MODEL_MAX_OBLIQUES` | `2` | classifier/views.py |
 | `MODEL_MAX_STREET_VIEWS` | `3` | classifier/views.py |
-| `NAIP_AGE_HIGH_CONF_OVERRIDE` | `0.85` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `NAIP_CONFIRM` | off | enrichment/pipeline.py |
 | `NAIP_CONFIRM_BOX_M` | `20` | enrichment/constants.py |
 | `NAIP_MAX_AGE_YEARS` | `2` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `NAIP_ONLY` | off | classifier/asset_classifier.py, enrichment/naip_classify.py, enrichment/pipeline.py |
-| `NAIP_ROOFTOP_SKIP` | off | classifier/asset_classifier.py |
 | `NAIP_WIDE_CHIP_M` | `500` | classifier/asset_classifier.py, enrichment/naip_classify.py |
-| `NEARMAP_ALWAYS` | off | classifier/asset_classifier.py |
 | `NEARMAP_API_KEY` | unset | classifier/imagery.py |
 | `NEARMAP_BUDGET_REFRESH_S` | `5` | classifier/imagery.py |
 | `NEARMAP_BUDGET_SOFT_PCT` | `90` | classifier/imagery.py, enrichment/budget.py |
 | `NEARMAP_CACHE_ONLY` | on | enrichment/naip_classify.py |
-| `NEARMAP_DETAIL_CHIP_M` | `50` | classifier/imagery.py |
-| `NEARMAP_DETAIL_ZOOM` | `21` | classifier/imagery.py |
 | `NEARMAP_EMPTY_LOCK_CONF` | `0.9` | classifier/asset_classifier.py, enrichment/constants.py, enrichment/naip_classify.py |
 | `NEARMAP_MAX_PX` | `1024` | classifier/imagery.py |
 | `NEARMAP_MONTHLY_BUDGET_MB` | `1500` | classifier/imagery.py, enrichment/budget.py |
@@ -151,13 +145,8 @@ no inline default (the code decides what absence means); see the file.
 | `NEARMAP_VERT_ZOOM` | `20` | classifier/imagery.py |
 | `NEARMAP_WIDE_SCOUT` | `vert` | enrichment/naip_classify.py |
 | `NOT_ATTEMPTED_SINCE` | unset | enrichment/sf_ops.py |
+| `OBLIQUE_STOP_ON_CLASSIFIED` | on | enrichment/pipeline.py |
 | `OFFSET` | unset | enrichment/__main__.py |
-| `OPENCELLID_API_KEY` | unset | enrichment/signals/opencellid.py |
-| `OPENCELLID_CACHE_DAYS` | `30` | enrichment/signals/opencellid.py |
-| `OPENCELLID_RADIUS_M` | `300` | enrichment/signals/opencellid.py |
-| `OPENCELLID_RPM` | `30` | enrichment/signals/opencellid.py |
-| `OPENCELLID_TIMEOUT_S` | `10` | enrichment/signals/opencellid.py |
-| `OPENCELLID_URL` | `https://opencellid.org/cell/getInArea` | enrichment/signals/opencellid.py |
 | `OSM_ANTENNA_CACHE_DAYS` | `30` | enrichment/signals/osm_antenna.py |
 | `OSM_ANTENNA_RADIUS_M` | `60` | enrichment/signals/osm_antenna.py |
 | `OSM_ANTENNA_RPM` | `60` | enrichment/signals/osm_antenna.py |
@@ -197,8 +186,6 @@ no inline default (the code decides what absence means); see the file.
 | `ROOFTOP_CELL_CONF_MIN` | `0.75` | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `ROOFTOP_CERTAIN_CONF` | `0.95` | enrichment/constants.py |
 | `ROOFTOP_CROP_CONFIRM` | on | classifier/asset_classifier.py |
-| `ROOFTOP_CROP_STRICT` | off | classifier/asset_classifier.py |
-| `ROOFTOP_CROP_STRICT_CONF` | `0.8` | classifier/asset_classifier.py |
 | `ROOFTOP_HOST_OFFSET_M` | `15` | enrichment/constants.py |
 | `RUN_DIR` | unset | enrichment/__main__.py |
 | `SAME_STRUCTURE_M` | `10` | enrichment/constants.py |
@@ -208,9 +195,6 @@ no inline default (the code decides what absence means); see the file.
 | `SF_DOMAIN` | `login` | salesforce/sf_client.py |
 | `SF_PASSWORD` | required | salesforce/sf_client.py |
 | `SF_SECURITY_TOKEN` | required | salesforce/sf_client.py |
-| `SF_TOWER_HIGH_CONF_SKIP` | off | classifier/asset_classifier.py |
-| `SF_TOWER_OBLIQUE_MAX` | `2` | classifier/asset_classifier.py |
-| `SF_TOWER_OBLIQUE_ONLY` | off | classifier/asset_classifier.py |
 | `SF_USERNAME` | required | salesforce/sf_client.py |
 | `SIGNALS` | on | enrichment/signals/__init__.py |
 | `SIGNALS_BULK_CHUNK` | `200` | enrichment/signals/uls.py |

@@ -43,6 +43,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT / ".env")
 
+from enrichment.constants import EXCLUDED_STAGE_FILTER  # noqa: E402
 from enrichment.sf_ops import COLLECTION_LIMIT, query_all  # noqa: E402
 from paths import data_root  # noqa: E402
 from salesforce.sf_client import SalesforceClient  # noqa: E402
@@ -69,10 +70,12 @@ SOQL_FIELDS = (
 
 
 def _build_query(*, site_type: str | None, limit: int | None) -> str:
+    excluded = ", ".join(f"'{stage}'" for stage in EXCLUDED_STAGE_FILTER)
     filters = [
         "Site_Type__c != null",
         "LLM_Classified__c = false",
         "Site_Latitude__c = null",
+        f"Stage__c NOT IN ({excluded})",
     ]
     if site_type:
         escaped = site_type.replace("'", "\\'")

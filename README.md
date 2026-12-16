@@ -3,7 +3,7 @@
 ICEMAN decides whether a Salesforce `Site__c` record has cellular equipment and what structure hosts it (tower subtype, rooftop, stealth, water tower…), then writes the result back to Salesforce. It works through an evidence cascade, from cheapest to most expensive, and stops as soon as the evidence is strong enough:
 
 1. **Registry** match (Azure SQL): FCC (`dbo.FCCComprehensiveTowerData`; dismantled, canceled and terminated registrations never match), TowerSource, and tower-company portals (`dbo.ScrapedCompetitorSites`). Rows for one physical structure (a shared ASR number, or two registries within `SAME_STRUCTURE_M`, 10 m) count as one candidate, typed by the most specific label (TowerSource first). A unique structure within 25 m writes `Site_Type`, coordinates and `Verified_Site_Source` with no imagery at all.
-2. **Free evidence:** Overture building footprints (pin check), NAIP aerials, Mapillary street photos, FCC ULS microwave and OpenCelliD signals, and Nearmap imagery an earlier run already bought.
+2. **Free evidence:** Overture building footprints (pin check), NAIP aerials, Mapillary street photos, FCC ULS microwave signals, and Nearmap imagery an earlier run already bought.
 3. **Gemini** classifies the views; **Claude** independently confirms cellular gear (dual-model agreement).
 4. **Nearmap** Vert + obliques (paid, metered against a monthly budget) only for sites that still need high-resolution sides.
 
@@ -120,8 +120,8 @@ Each can be turned off with `0` / `none`. Full list of knobs: [docs/configuratio
 | Building-footprint pin check | `FOOTPRINT_PIN_CHECK` | Overture outlines in `dbo.OvertureBuilding`. Off-building pins snap to a building within 60 m (imagery centre moves ≤ 30 m); pins with no building within 60 m go to `review_queue.csv` but still get imagery (monopoles have no footprint) |
 | Saved Nearmap reuse | `SAVED_NEARMAP_CHIPS`, `NEARMAP_CACHE_ONLY` | Classify on Nearmap any earlier run bought, and stitch views from tiles cached for neighbours; never a new Nearmap call |
 | Mapillary street photos | `SUPPLEMENTAL_IMAGERY=mapillary`, `SUPPLEMENTAL_CAN_CONFIRM` | Needs `MAPILLARY_ACCESS_TOKEN`. Up to 3 views facing the site, cropped toward the bearing |
-| Cheap signals | `SIGNALS`, `SIGNALS_SOURCES=uls,opencellid[,osm]` | FCC ULS microwave (Azure SQL) and OpenCelliD (`OPENCELLID_API_KEY`, 1,000 requests/day). A strong signal within 30 m blocks an audit unqualify |
-| Disputed-site obliques | `DISPUTE_EXTRA_OBLIQUES` | When Gemini sees gear and Claude does not, buy the oblique directions not yet seen |
+| Cheap signals | `SIGNALS`, `SIGNALS_SOURCES=uls[,osm]` | FCC ULS microwave (Azure SQL) and OSM antenna tags. A strong signal within 30 m blocks an audit unqualify |
+| Disputed-site obliques | `DISPUTE_EXTRA_OBLIQUES`, `OBLIQUE_STOP_ON_CLASSIFIED` | Buy the oblique directions not yet seen, one at a time (North, East, South, West), only while the write gate would still hold the site out. Buying stops as soon as the gate accepts the call. Calls typed `unclear` keep the old first pass (North and East together, unless North locks). `OBLIQUE_STOP_ON_CLASSIFIED=0` restores the old stop (Claude's qualification) and the North lock on the first pass |
 | OSM prefilter | `OSM_PREFILTER` | Overpass check before Nearmap when NAIP is inconclusive |
 
 `FORCE_ROOF_SCOUT=1` (off) always buys the wide scout for large roofs such as arenas.

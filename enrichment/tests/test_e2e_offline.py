@@ -256,5 +256,112 @@ class OfflineEndToEndTests(unittest.TestCase):
         self.assertEqual(summary["kpis"]["written_sites"], 2)
 
 
+ROOF_SITE = {"Id": ROOF_ID, "Site_Latitude__c": 44.0, "Site_Longitude__c": -88.0,
+             "Stage__c": "Outreach - Verified"}
+
+
+class ObliqueStopEndToEndTests(unittest.TestCase):
+    """Obliques are bought one at a time, and buying stops once the write gate accepts."""
+
+    def _run(self, sites, *, env_extra=None, veto=None):
+        """``veto``: None (Claude agrees), "until_east" (refuses any confirm with no
+        East view) or "always" (refuses every confirm)."""
+        import enrichment.metrics as metrics_mod
+        from classifier import asset_classifier as ac
+        from classifier import llm
+        from enrichment import naip_classify
+        from enrichment.pipeline import run_enrichment
+
+        gemini_log: list = []
+        claude_log: list = []
+        clients = _FakeClients(gemini_log, claude_log)
+        sf = _Client()
+        fetched: list = []
+
+        def record_nearmap(lat, lon, chip_m=100, views=None, **kwargs):
+            fetched.append(None if views is None else list(views))
+            return _fake_nearmap(lat, lon, chip_m=chip_m, views=views, **kwargs)
+
+        real_confirm = ac.confirm_rooftop_cell_with_claude
+
+        def confirm(res, clients_, views, **kwargs):
+            out, dual, agree = real_confirm(res, clients_, views, **kwargs)
+            east_in_view = any("East" in str(label) for label, _img in views)
+            if veto == "always" or (veto == "until_east" and not east_in_view):
+                return (dict(out, dual_model_resolution="claude_veto", cell_models_agree=False),
+                        "claude_veto", False)
+            return out, dual, agree
+
+        def classify(**kwargs):
+            _SITE_BY_THREAD["site"] = kwargs["site_id"]
+            return naip_classify.classify_site_imagery(**kwargs)
+
+        env = {
+            "NEARMAP_API_KEY": "x",
+            "METRICS_SQL": "0",
+            "NEARMAP_TIERED": "1",
+            "BIFURCATED_AI": "1",
+            "GEMINI_ONLY": "0",
+            "NAIP_ONLY": "0",
+            "OSM_PREFILTER": "0",
+            **(env_extra or {}),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env["SITE_ORCHESTRATOR_DATA"] = tmp
+            old_dir = metrics_mod.metrics_dir
+            metrics_mod.metrics_dir = lambda: root
+            try:
+                with patch.dict(os.environ, env), \
+                        patch("classifier.imagery.fetch_chip", side_effect=_fake_chip), \
+                        patch("classifier.imagery.fetch_nearmap_views", side_effect=record_nearmap), \
+                        patch("classifier.asset_classifier.fetch_nearmap_views", side_effect=record_nearmap), \
+                        patch("enrichment.osm_prefilter.lookup_osm_features",
+                              return_value={"ok": False}), \
+                        patch.object(naip_classify, "_build_clients", return_value=clients), \
+                        patch.object(llm, "GEMINI_LIMITER", llm.RateLimiter(0)), \
+                        patch.object(llm, "CLAUDE_LIMITER", llm.RateLimiter(0)), \
+                        patch.object(ac, "confirm_rooftop_cell_with_claude", new=confirm):
+                    summary = run_enrichment(
+                        sf_client=sf,
+                        sql_connection=_EmptySql(),
+                        run_dir=root / "run",
+                        sites=sites,
+                        classify_fn=classify,
+                        apply=True,
+                        dequeue_holdouts=True,
+                        verbose=False,
+                        workers=1,
+                    )
+            finally:
+                metrics_mod.metrics_dir = old_dir
+            with (root / "run" / DETAIL_CSV).open(newline="", encoding="utf-8") as handle:
+                detail = {row["Id"]: row for row in csv.DictReader(handle)}
+        # Every Nearmap request, in order. A request with no named views (None)
+        # stays in the list, so an unexpected full-scene buy fails the exact checks.
+        return summary, detail, fetched, sf
+
+    def test_a_north_that_classifies_buys_no_further_side(self):
+        _summary, detail, sides, _sf = self._run([ROOF_SITE])
+        self.assertEqual(detail[ROOF_ID]["bucket"], "potential_update", detail[ROOF_ID]["holdout_reason"])
+        self.assertEqual(sides, [["Vert"], ["North"]])
+
+    def test_a_north_the_gate_refuses_buys_one_side_and_stops_at_the_one_that_classifies(self):
+        _summary, detail, sides, sf = self._run([ROOF_SITE], veto="until_east")
+        self.assertEqual(detail[ROOF_ID]["bucket"], "potential_update", detail[ROOF_ID]["holdout_reason"])
+        self.assertEqual(sides, [["Vert"], ["North"], ["East"]])  # no South, no West
+        self.assertIn(ROOF_ID, {call[0] for call in sf.sf.Site__c.calls})
+
+    def test_a_site_that_never_classifies_keeps_buying_every_side_in_order(self):
+        _summary, detail, sides, _sf = self._run([ROOF_SITE], veto="always")
+        self.assertNotEqual(detail[ROOF_ID]["bucket"], "potential_update")
+        self.assertEqual(sides, [["Vert"], ["North"], ["East"], ["South"], ["West"]])
+
+    def test_the_flag_off_keeps_the_old_rules_and_still_writes_a_classified_rooftop(self):
+        _summary, detail, _sides, _sf = self._run(
+            [ROOF_SITE], env_extra={"OBLIQUE_STOP_ON_CLASSIFIED": "0"})
+        self.assertEqual(detail[ROOF_ID]["bucket"], "potential_update", detail[ROOF_ID]["holdout_reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

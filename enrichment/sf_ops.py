@@ -262,14 +262,15 @@ def build_sites_by_ids_query(
     *,
     fields: Sequence[str] = SF_QUERY_FIELDS,
 ) -> str:
-    """SOQL for an explicit Site__c Id list (controlled test batches)."""
+    """SOQL for an explicit Site__c Id list. Excluded stages are never returned."""
     clean = [str(i).strip() for i in ids if str(i).strip()]
     if not clean:
         raise ValueError("build_sites_by_ids_query requires at least one Id")
     field_list = ", ".join(fields)
     return (
         f"SELECT {field_list} FROM {OBJECT_NAME} "
-        f"WHERE Id IN ({_soql_in(clean)})"
+        f"WHERE Id IN ({_soql_in(clean)}) "
+        f"AND Stage__c NOT IN ({_soql_in(list(EXCLUDED_STAGE_FILTER))})"
     )
 
 
@@ -342,14 +343,24 @@ def query_sites_by_ids(
 
 
 def parse_sf_lat_lng(row: dict[str, Any]) -> tuple[float, float] | None:
+    """The Salesforce pin as (lat, lng), or None when the site has no usable pin.
+
+    Blank or non-numeric values are missing. So is an exact (0, 0) pin, Salesforce's
+    blank-coordinate default (Null Island), which is not a site. Callers skip it:
+    the prefetches look nothing up, and ``_prepare_site`` gives it the
+    ``missing_sf_coordinates`` holdout.
+    """
     lat_raw = row.get("Site_Latitude__c")
     lng_raw = row.get("Site_Longitude__c")
     if is_missing(lat_raw) or is_missing(lng_raw):
         return None
     try:
-        return float(lat_raw), float(lng_raw)
+        lat, lng = float(lat_raw), float(lng_raw)
     except (TypeError, ValueError):
         return None
+    if lat == 0.0 and lng == 0.0:
+        return None
+    return lat, lng
 
 
 # When the Salesforce write fails, dequeue with the same flags as imagery holdouts.

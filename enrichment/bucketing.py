@@ -167,7 +167,7 @@ def _street_photo_year(view: str) -> int | None:
 def _street_confirm_source(classified: dict[str, Any]) -> str | None:
     """``mapillary`` when a street photo may confirm a rooftop or tower.
 
-    Opt-in (SUPPLEMENTAL_CAN_CONFIRM=1, default off). The asset box must sit
+    Gated by SUPPLEMENTAL_CAN_CONFIRM (default on). The asset box must sit
     on a street-level view, Claude must have boxed the gear itself
     (``agree_localize``, not a yes/no on Gemini's crop), cell confidence must
     reach 0.9 with unhedged evidence, and the photo must be at most
@@ -411,7 +411,7 @@ def _rooftop_localization_box_ok(
 ) -> bool:
     """Rooftop SF writes need a compact localization box on Nearmap imagery.
 
-    Or, opt-in, on a street-level photo (SUPPLEMENTAL_CAN_CONFIRM=1).
+    Or, with SUPPLEMENTAL_CAN_CONFIRM on (default), on a street-level photo.
     """
     if _rooftop_oblique_box_ok(classified):
         return True
