@@ -459,25 +459,6 @@ tight — search the full obliques. Prefer null over false when unsure.
 Return the same JSON schema.
 """
 
-TOWER_CELL_CROP_CONFIRM_PROMPT = """\
-You are checking a magnified crop PLUS the source view of a suspected telecom \
-TOWER (not a rooftop HVAC cluster).
-
-Vote cell_equipment true if the crop OR the source view shows a purpose-built \
-telecom tower with cellular/microwave gear: sector panels, RRUs, microwave \
-dishes, or an antenna platform/array. Lattice/self-support, monopole, guyed, \
-stealth (monopine/palm/canister), water tower, silo, flagpole, and smokestack \
-hosts WITH antennas are towers — never treat those as HVAC.
-
-If the crop is foliage, a tank rim, the mast base, or otherwise inconclusive \
-but the source view shows the tower and its antenna array, vote true from the \
-source view. A monopalm/monopine crop that shows the faux crown, cabinets, or \
-antenna bulge is still a tower — do not vote false as "just a tree". \
-Satellite-only earth-station dishes without cellular arrays → false. \
-Leave asset_box_2d null — the prior box is fixed.
-Return the same JSON schema.
-"""
-
 TOWER_CELL_LOCALIZE_CONFIRM_PROMPT = """\
 Independent confirmation of a candidate GROUND-BASED telecom tower (not a \
 rooftop HVAC check). Search EVERY view, including edges and corners — \
@@ -522,16 +503,6 @@ the crown.
 """
 
 
-DETAIL_CROP_NOTE = """
-
-CLOSE-UP: the image is a higher-zoom Nearmap close-up of the spot another \
-model flagged as cellular gear. Judge only what is visible here: sector \
-panels, RRUs, cable trays and antenna mounts count; HVAC units, vents, \
-bulkheads, skylights, railings and satellite dishes do not. If the gear is \
-still too small or blurry to name, set cell_equipment to null, not true.
-"""
-
-
 # Appended when SUPPLEMENTAL_CAN_CONFIRM=1 and street-level photos are in the views.
 STREET_BOX_NOTE = """
 Street-level photos (labels starting "Street-level photo") were taken from a \
@@ -544,14 +515,10 @@ the site, never gear on other buildings in the background or on utility poles.
 
 
 def cell_confirm_prompt(site_type: str, *, used_crop: bool) -> str:
-    """Prompt for dual-model cell confirm: tower vs rooftop, crop vs localize."""
+    """Prompt for dual-model cell confirm. Towers never crop (build_cell_confirm_views)."""
     site = str(site_type or "").strip().lower()
     if site == "tower":
-        return (
-            TOWER_CELL_CROP_CONFIRM_PROMPT
-            if used_crop
-            else TOWER_CELL_LOCALIZE_CONFIRM_PROMPT
-        )
+        return TOWER_CELL_LOCALIZE_CONFIRM_PROMPT
     return (
         ROOFTOP_CELL_CROP_CONFIRM_PROMPT
         if used_crop

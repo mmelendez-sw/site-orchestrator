@@ -39,12 +39,16 @@ def auto_skip_classify_reason(
     on_structure_m: float = AUTO_SKIP_ON_STRUCTURE_M,
     ambiguity_gap_m: float = PROXIMITY_AMBIGUITY_GAP_M,
     force: bool = False,
+    allow_on_structure_cluster: bool = True,
 ) -> str | None:
     """Operator label when imagery can be skipped, else None.
 
     Unique ≤25 m still skips. A pin on the structure (``on_structure_m``: 5 m,
     10 m in DB-only runs) also skips when extra registry structures sit nearby:
     the nearest wins. Farther clusters still need the ambiguity gap.
+    ``allow_on_structure_cluster=False`` keeps only distinct hits: the on-structure
+    rule then applies to a lone structure, and a cluster skips only through the
+    ambiguity gap.
     """
     if hit is None:
         return None
@@ -54,9 +58,10 @@ def auto_skip_classify_reason(
     if dist > float(confident_m):
         return None
     pin_dist = _hit_pin_distance_m(hit)
-    if pin_dist <= float(on_structure_m):
-        return f"DB hit on-structure ≤{float(on_structure_m):g} m"
     n = hit.candidate_count
+    crowded = n is not None and n > 1
+    if pin_dist <= float(on_structure_m) and (allow_on_structure_cluster or not crowded):
+        return f"DB hit on-structure ≤{float(on_structure_m):g} m"
     if n is None or n <= 1:
         return f"unique DB hit ≤{float(confident_m):g} m"
     gap = hit.runner_up_gap_m

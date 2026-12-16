@@ -998,18 +998,16 @@ class SoqlTests(unittest.TestCase):
         self.assertEqual(limit_source({"LIMIT": "500"}, {}), ".env")
         self.assertEqual(limit_source({}, {"LIMIT": " "}), "none")
 
-    def test_db_only_default_stages_any_owner(self):
-        from enrichment.constants import DB_ONLY_STAGE_FILTER
+    def test_default_stage_any_owner(self):
+        from enrichment.constants import DEFAULT_STAGE_FILTER
 
         soql = build_blank_site_type_query(
-            stages=DB_ONLY_STAGE_FILTER,
+            stages=DEFAULT_STAGE_FILTER,
             owners=None,
             metro_classification=None,
         )
-        self.assertIn("New/Unreviewed", soql)
-        self.assertIn("Enhanced/Unreviewed", soql)
-        self.assertIn("Outreach - Verified", soql)
-        self.assertIn("Marketing", soql)
+        self.assertIn("'Outreach - Verified'", soql)
+        self.assertNotIn("New/Unreviewed", soql)
         self.assertNotIn("Owner__c IN", soql)
         self.assertNotIn("Metro_Classification__c =", soql)
 
@@ -1017,7 +1015,7 @@ class SoqlTests(unittest.TestCase):
         soql = build_blank_site_type_query()
         self.assertIn(
             "Stage__c NOT IN ('Working-Connected', 'Working - Connected', "
-            "'Qualified (Converted)')",
+            "'Qualified (Converted)', 'Unqualified')",
             soql,
         )
 
@@ -1030,7 +1028,7 @@ class SoqlTests(unittest.TestCase):
             "Stage__c IN ('Working-Connected', 'Working - Connected')",
             soql,
         )
-        self.assertIn("Stage__c NOT IN ('Qualified (Converted)')", soql)
+        self.assertIn("Stage__c NOT IN ('Qualified (Converted)', 'Unqualified')", soql)
         self.assertNotIn("Working-Connected'", soql.split("NOT IN", 1)[-1])
         self.assertNotIn("Metro_Classification__c =", soql)
         self.assertIn("Owner__c IN ('Site Acquisition Team', 'Marketing Campaign')", soql)
@@ -1087,6 +1085,11 @@ class SoqlTests(unittest.TestCase):
     def test_sites_by_ids_query(self):
         soql = build_sites_by_ids_query(["a0Z1", "a0Z2"])
         self.assertIn("Id IN ('a0Z1', 'a0Z2')", soql)
+        self.assertIn(
+            "Stage__c NOT IN ('Working-Connected', 'Working - Connected', "
+            "'Qualified (Converted)', 'Unqualified')",
+            soql,
+        )
         self.assertNotIn("Carrier_Leasing_Source__c LIKE", soql)
         self.assertNotIn("LLM_Classified__c =", soql)
 

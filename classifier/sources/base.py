@@ -204,17 +204,6 @@ def initial_bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> f
     return (math.degrees(math.atan2(x, y)) + 360.0) % 360.0
 
 
-def destination_point(lat: float, lon: float, distance_m: float, bearing_deg: float) -> tuple[float, float]:
-    """Point ``distance_m`` from (lat, lon) along ``bearing_deg``."""
-    d = distance_m / EARTH_RADIUS_M
-    b = math.radians(bearing_deg)
-    p1, l1 = math.radians(lat), math.radians(lon)
-    p2 = math.asin(math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * math.cos(b))
-    l2 = l1 + math.atan2(math.sin(b) * math.sin(d) * math.cos(p1),
-                         math.cos(d) - math.sin(p1) * math.sin(p2))
-    return math.degrees(p2), (math.degrees(l2) + 540.0) % 360.0 - 180.0
-
-
 def angle_diff_deg(a: float, b: float) -> float:
     """Smallest absolute difference between two compass angles (0-180)."""
     d = abs((float(a) - float(b)) % 360.0)

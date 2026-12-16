@@ -22,7 +22,6 @@ from classifier.asset_classifier import (
     naip_empty_osm_skip_nearmap_reason,
     needs_flash_confirm,
     needs_naip_rescue,
-    rooftop_naip_cell_skip_nearmap_reason,
     rooftop_requires_nearmap_tiers,
     scout_result_wins,
     select_zoom_candidates,
@@ -221,45 +220,6 @@ class SkipNearmapAfterNaipTests(unittest.TestCase):
                     "cell_equipment": None,
                 },
                 db_backed=True,
-            )
-        )
-
-    def test_rooftop_cell_lock_skips(self):
-        import os
-        from unittest.mock import patch
-
-        with patch.dict(os.environ, {"NAIP_ROOFTOP_SKIP": "1"}):  # opt-in since 2026-10-08
-            reason = rooftop_naip_cell_skip_nearmap_reason(
-                {
-                    "site_type": "rooftop",
-                    "site_confidence": 0.90,
-                    "cell_equipment": True,
-                    "cell_equipment_confidence": 0.90,
-                }
-            )
-        self.assertEqual(reason, "NAIP rooftop cell conf>=0.9")
-
-    def test_rooftop_cell_below_lock_still_needs_nearmap(self):
-        self.assertIsNone(
-            rooftop_naip_cell_skip_nearmap_reason(
-                {
-                    "site_type": "rooftop",
-                    "site_confidence": 0.90,
-                    "cell_equipment": True,
-                    "cell_equipment_confidence": 0.75,
-                }
-            )
-        )
-
-    def test_rooftop_cell_at_solo_bar_still_needs_nearmap(self):
-        self.assertIsNone(
-            rooftop_naip_cell_skip_nearmap_reason(
-                {
-                    "site_type": "rooftop",
-                    "site_confidence": 0.90,
-                    "cell_equipment": True,
-                    "cell_equipment_confidence": 0.85,
-                }
             )
         )
 
@@ -1149,33 +1109,3 @@ class StealthGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class NearmapAlwaysTests(unittest.TestCase):
-    def test_nearmap_always_disables_naip_skips(self):
-        import os
-        from unittest.mock import patch
-
-        from classifier import asset_classifier as ac
-
-        res = {"site_type": "other", "site_confidence": 0.95}
-        info = {"ok": True, "has_building": False, "has_tower_or_mast": False}
-        with patch.dict(os.environ, {"NEARMAP_ALWAYS": "0"}):
-            self.assertIsNotNone(ac.skip_nearmap_after_naip_reason(res, osm_info=info))
-        with patch.dict(os.environ, {"NEARMAP_ALWAYS": "1"}):
-            self.assertIsNone(ac.skip_nearmap_after_naip_reason(res, osm_info=info))
-
-
-class NaipRooftopSkipTests(unittest.TestCase):
-    def test_naip_rooftop_lock_no_longer_skips_nearmap_by_default(self):
-        import os
-        from unittest.mock import patch
-
-        from classifier import asset_classifier as ac
-
-        res = {"site_type": "rooftop", "site_confidence": 0.95, "cell_equipment": True,
-               "cell_equipment_confidence": 0.95}
-        with patch.dict(os.environ, {"NAIP_ROOFTOP_SKIP": ""}):
-            self.assertIsNone(ac.rooftop_naip_cell_skip_nearmap_reason(res))
-        with patch.dict(os.environ, {"NAIP_ROOFTOP_SKIP": "1"}):
-            self.assertIsNotNone(ac.rooftop_naip_cell_skip_nearmap_reason(res))

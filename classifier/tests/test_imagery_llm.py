@@ -290,5 +290,55 @@ class StaggeredObliqueTests(unittest.TestCase):
         self.assertEqual(fetched, [["Vert"], ["North"], ["East"], ["South"]])  # West never bought
         self.assertEqual(sorted(views), ["East", "North", "South", "Vert"])
 
+    def _run_after_confirm(self, north_has_coverage: bool, site_type: str = "rooftop"):
+        from classifier import asset_classifier as ac
+
+        fetched: list[list[str]] = []
+
+        def fake_nearmap(lat, lon, chip_m=100, views=None, **_kw):
+            fetched.append(list(views or []))
+            if views == ["North"] and not north_has_coverage:
+                return {}, None
+            return {v: Image.new("RGB", (64, 64)) for v in views}, "2026-05-01"
+
+        open_call = {"site_type": site_type, "site_confidence": 0.8, "cell_equipment": False}
+
+        def fake_pass(*_a, **kw):
+            return {"site_type": "rooftop", "site_confidence": 0.8} if kw.get("screen") else dict(open_call)
+
+        with (
+            patch.object(ac, "fetch_nearmap_views", side_effect=fake_nearmap),
+            patch.object(ac, "_classify_pass", side_effect=fake_pass),
+            patch.object(ac, "NEARMAP_API_KEY", "x"),
+            patch.object(ac, "NEARMAP_STAGGER_OBLIQUES", True),
+            patch.object(ac, "OBLIQUE_VIEWS", ["North", "East"]),
+        ):
+            _res, views, _d, _tier, _v = ac.classify_with_tiers(
+                43.0, -89.0, Image.new("RGB", (64, 64)), "gemini", {}, "p", "high",
+                lambda nm: [(k, v) for k, v in nm.items()],
+                obliques_after_confirm=True,
+            )
+        return fetched, views
+
+    def test_after_confirm_the_first_pass_stops_at_vert_and_north(self):
+        fetched, views = self._run_after_confirm(north_has_coverage=True)
+        # East is bought later by the caller, only if the write gate still holds the site out.
+        self.assertEqual(fetched, [["Vert"], ["North"]])
+        self.assertEqual(sorted(views), ["North", "Vert"])
+
+    def test_after_confirm_still_buys_the_rest_when_north_has_no_coverage(self):
+        fetched, views = self._run_after_confirm(north_has_coverage=False)
+        # Nothing to judge without a North view, so the remaining side is bought now.
+        self.assertEqual(fetched, [["Vert"], ["North"], ["East"]])
+        self.assertEqual(sorted(views), ["East", "Vert"])
+
+    def test_after_confirm_an_unclear_call_still_gets_the_old_first_pass(self):
+        # The escalation never judges "unclear", so East is bought here, as before:
+        # a second look at the other face is what can settle the type.
+        fetched, views = self._run_after_confirm(north_has_coverage=True, site_type="unclear")
+        self.assertEqual(fetched, [["Vert"], ["North"], ["East"]])
+        self.assertEqual(sorted(views), ["East", "North", "Vert"])
+
+
 if __name__ == "__main__":
     unittest.main()

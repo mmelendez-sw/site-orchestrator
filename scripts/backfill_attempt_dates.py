@@ -42,6 +42,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT / ".env")
 
+from enrichment.constants import EXCLUDED_STAGE_FILTER  # noqa: E402
 from enrichment.sf_ops import (  # noqa: E402
     COLLECTION_LIMIT,
     attempted_field,
@@ -163,11 +164,20 @@ def _send(client, updates: list[tuple[str, dict[str, str]]]) -> list[str | None]
 
 
 def current_values(client, ids: list[str], field: str) -> dict[str, tuple[str, str]]:
-    """15-char Id → (18-char Id, current field value) for sites that still exist."""
+    """15-char Id → (18-char Id, current field value) for sites that still exist.
+
+    Sites in an excluded stage (Qualified, Unqualified, Working) are left out, so
+    no write ever reaches them.
+    """
     out: dict[str, tuple[str, str]] = {}
+    excluded = ", ".join(f"'{stage}'" for stage in EXCLUDED_STAGE_FILTER)
     for start in range(0, len(ids), _ID_CHUNK):
         chunk = ", ".join(f"'{i}'" for i in ids[start : start + _ID_CHUNK])
-        for row in query_all(client, f"SELECT Id, {field} FROM Site__c WHERE Id IN ({chunk})"):
+        soql = (
+            f"SELECT Id, {field} FROM Site__c WHERE Id IN ({chunk}) "
+            f"AND Stage__c NOT IN ({excluded})"
+        )
+        for row in query_all(client, soql):
             value = str(row.get(field) or "")
             out[row["Id"][:15]] = (row["Id"], value[:19] + "Z" if value else "")
     return out

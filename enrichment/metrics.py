@@ -560,13 +560,6 @@ def drop_runs_from_ledger(
     }
 
 
-def refresh_kpis_from_ledger(*, root: Path | None = None, write: bool = True) -> dict[str, Any]:
-    """KPIs from sites.jsonl; rewrites kpis.json unless ``write`` is False."""
-    root = root or metrics_dir()
-    sites = _read_jsonl(root / SITES_JSONL)
-    return _write_kpis(root, sites) if write else rollup_kpis(sites)
-
-
 NEARMAP_USAGE_JSONL = "nearmap_usage.jsonl"
 
 

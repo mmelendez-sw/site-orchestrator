@@ -45,9 +45,8 @@ SIGNAL_COLUMNS = (
 )
 
 SOURCE_ULS = "uls"
-SOURCE_OPENCELLID = "opencellid"
 SOURCE_OSM = "osm"
-ALL_SOURCES = (SOURCE_ULS, SOURCE_OSM)  # opencellid removed: no API key in use
+ALL_SOURCES = (SOURCE_ULS, SOURCE_OSM)
 _SOURCE_ALIASES = {
     "uls": SOURCE_ULS,
     "fcc": SOURCE_ULS,
@@ -225,7 +224,7 @@ def signal_strength(values: dict[str, Any], ran: set[str] | frozenset[str]) -> s
         return STRENGTH_STRONG
     if osm_near is not None and osm_near <= osm_strong_m():
         return STRENGTH_STRONG
-    for key in ("uls_count", "opencellid_count", "osm_antenna_count"):
+    for key in ("uls_count", "osm_antenna_count"):
         count = _num(values.get(key))
         if count is not None and count > 0:
             return STRENGTH_WEAK
@@ -312,8 +311,8 @@ def collect_signals_bulk(
 ) -> dict[str, dict[str, Any]]:
     """``collect_signals`` for many points keyed by caller key. Never raises.
 
-    ULS runs as one temp-table join per chunk; OpenCelliD and OSM run per
-    point (disk-cached, rate-limited).
+    ULS runs as one temp-table join per chunk; OSM runs per point (disk-cached,
+    rate-limited).
     """
     out: dict[str, dict[str, Any]] = {str(k): _blank_row() for k in (points or {})}
     try:

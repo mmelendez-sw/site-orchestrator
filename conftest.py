@@ -10,7 +10,7 @@ import os
 
 _OFFLINE_DEFAULTS = {
     "FOOTPRINT_PIN_CHECK": "0",   # SQL dbo.OvertureBuilding
-    "SIGNALS": "0",               # ULS (SQL), OpenCelliD API, OSM
+    "SIGNALS": "0",               # ULS (SQL), OSM
     "SUPPLEMENTAL_IMAGERY": "none",  # Mapillary API
     "SAVED_NEARMAP_CHIPS": "0",   # reads real run folders
     "NEARMAP_CACHE_ONLY": "0",
@@ -27,7 +27,6 @@ _OFFLINE_DEFAULTS = {
     "ANTHROPIC_API_KEY": "",
     "NEARMAP_API_KEY": "",
     "MAPILLARY_ACCESS_TOKEN": "",
-    "OPENCELLID_API_KEY": "",
     "SF_PASSWORD": "",
     "SF_SECURITY_TOKEN": "",
 }

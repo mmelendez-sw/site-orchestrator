@@ -91,27 +91,6 @@ DEFAULT_STAGE_FILTER = (
     "Outreach - Verified",
 )
 
-# DB-only queue (no imagery). Override per run with STAGES or LEAD_STAGES.
-DB_ONLY_STAGE_FILTER = (
-    "New/Unreviewed",
-    "Enhanced/Unreviewed",
-    "Outreach",
-    "Outreach - Verified",
-    "Marketing",
-    "Unqualified"
-)
-
-# NAIP rooftop confirm: already Site_Type=Rooftop. Override with STAGES.
-CONFIRM_ROOFTOP_STAGE_FILTER = (
-    "New/Unreviewed",
-    "Enhanced/Unreviewed",
-    "Outreach",
-    "Outreach - Verified",
-    "Marketing",
-    "Working-Connected",
-    "Working - Connected",
-)
-
 # CONNECTX_AUDIT: open ConnectX rooftops still on a rep. Override with STAGES.
 CONNECTX_AUDIT_STAGE_FILTER = (
     "New/Unreviewed",
@@ -120,11 +99,13 @@ CONNECTX_AUDIT_STAGE_FILTER = (
     "Outreach - Verified",
 )
 
-# Hard exclusion unless the caller explicitly lists the stage in STAGES.
+# Left out of blank-site batches unless STAGES names the stage; always left out of
+# explicit-Id batches and the geocode script. Qualified and Unqualified are ICEMAN policy.
 EXCLUDED_STAGE_FILTER = (
     "Working-Connected",
     "Working - Connected",
     "Qualified (Converted)",
+    "Unqualified",
 )
 
 # Classifier source trust: an asset is expected at the pin.

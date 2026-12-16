@@ -122,17 +122,3 @@ python scripts/load_enrichment_metrics.py --backfill-processed             # reb
 ```
 
 `--backfill-processed` rebuilds `sites.jsonl` from each live run's `enrichment_detail.csv` (statuses filled from `sf_update_apply_log.csv` for old runs), so runs recorded when the ledger only kept successful writes also count their holdouts, misses, and errors. It then replaces every `EnrichmentSiteOutcome` row. Runs whose detail CSV is gone keep their existing ledger rows.
-
-## AR_TMO_jan2025 cohort (seed)
-
-10 unique sites, last Id wins (runs `2026-08-28_132628` then holdout retry `150606`):
-
-| Slice | Unique sites | Rooftop SF writes |
-|---|---|---|
-| All | 10 | 5 (50%) |
-| DC | 3 | 3 |
-| CO | 1 | 1 |
-| KS | 6 | 1 |
-| MatchSource `none` | 10 | 5 |
-
-Empty-to-rooftop apply rate on the retry funnel: 2 of 6 (33%). Remaining holdouts were manually empty (no transactable macro gear).

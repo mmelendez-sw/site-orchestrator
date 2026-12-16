@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -226,7 +227,6 @@ def _refresh_classifier_flags(ac: Any) -> None:
     ac.NAIP_WIDE_CHIP_M = env_float("NAIP_WIDE_CHIP_M", 500)
     ac.EMPTY_CHIP_LOCK_CONF = env_float("NEARMAP_EMPTY_LOCK_CONF", 0.90)
     ac.NAIP_MAX_AGE_YEARS = env_float("NAIP_MAX_AGE_YEARS", 2)
-    ac.NAIP_AGE_HIGH_CONF_OVERRIDE = env_float("NAIP_AGE_HIGH_CONF_OVERRIDE", 0.85)
 
 
 _clients: dict[tuple[str, bool], dict[str, object]] = {}
@@ -384,57 +384,72 @@ def site_qualified(res: dict[str, Any], cell_agree: bool) -> bool:
     return True
 
 
-def detail_view_name(asset_view: str | None) -> str | None:
-    """Nearmap view a box was drawn on ("Vert" / "North" ...), else None.
+def classification_reached(
+    res: dict[str, Any],
+    cell_agree: bool,
+    write_gate_accepts: Callable[[dict[str, Any]], bool] | None,
+) -> bool:
+    """Is buying another oblique side unnecessary for this call?
 
-    NAIP and street-level boxes have no Nearmap view to zoom into.
+    With the pipeline's write gate, the answer is the gate itself: a call counts
+    as classified exactly when the gate would write it. So a side is bought only
+    while the gate still holds the site out, and never after it accepts. Without
+    a gate (direct callers), the Claude qualification in ``site_qualified`` decides.
     """
-    from classifier.views import is_oblique_label, is_street_level_label, is_top_down_label
-
-    label = str(asset_view or "")
-    if not label.lower().startswith("nearmap") or is_street_level_label(label):
-        return None
-    if is_oblique_label(label):
-        lower = label.lower()
-        return next((d for d in ALL_OBLIQUE_DIRECTIONS if d.lower() in lower), None)
-    return "Vert" if is_top_down_label(label) else None
+    if write_gate_accepts is None:
+        return site_qualified(res, cell_agree)
+    return bool(write_gate_accepts(res))
 
 
-def fetch_detail_views(
+def write_gate_view(
+    call: dict[str, Any],
+    *,
     lat: float,
     lon: float,
-    box,
-    asset_view: str,
-    *,
-    chip_dir: Path | None = None,
-    site_id: str = "",
-) -> list:
-    """Zoom-21 Nearmap close-up of ``box`` on the view it was drawn on.
+    naip_geo: dict | None,
+    nearmap_aoi_m: float | None,
+    nearmap_views: dict[str, Any],
+    nearmap_tier: str,
+    classification_stage: str,
+    escalation_model: str | None,
+    dual_model: str | None,
+) -> dict[str, Any]:
+    """``call`` with the fields the return of ``_classify_site_imagery`` adds.
 
-    Centred on the box's approximate ground position (the pin when that
-    cannot be worked out). Returns ``[(label, image)]`` or ``[]`` when the
-    view has no close-up coverage or the budget refuses the optional buy.
+    The write gate reads fields that the return fills in after the escalation:
+    the asset geocode and its box as JSON, the Nearmap views, tier and stage as
+    they stand now, and ``escalation_model`` (the return takes it from
+    ``dual_model`` when it is unset). This mirrors them on a copy, so the stop
+    test judges what the write will judge. Pure geometry: no network, no SQL.
     """
     from classifier import imagery
 
-    name = detail_view_name(asset_view)
-    if name is None:
-        return []
-    located = imagery.locate_asset_box_latlon(
-        lat=lat, lon=lon, box=box, box_view=asset_view, nearmap_aoi_m=imagery.NEARMAP_CHIP_M
+    box = call.get("asset_box_2d")
+    asset_lat = asset_lon = asset_offset_m = None
+    asset_coord_source = None
+    if box:
+        located = imagery.locate_asset_box_latlon(
+            lat=lat,
+            lon=lon,
+            box=box,
+            box_view=call.get("asset_view"),
+            naip_geo=naip_geo,
+            nearmap_aoi_m=nearmap_aoi_m,
+        )
+        if located:
+            asset_lat, asset_lon, asset_offset_m, asset_coord_source = located
+    return dict(
+        call,
+        nearmap_views=",".join(nearmap_views),
+        nearmap_tier=nearmap_tier,
+        classification_stage=classification_stage,
+        escalation_model=escalation_model or dual_model or None,
+        asset_box_2d=json.dumps(box) if box else None,
+        asset_lat=asset_lat,
+        asset_lon=asset_lon,
+        asset_coord_source=asset_coord_source or "",
+        asset_offset_m=round(asset_offset_m, 1) if asset_offset_m is not None else None,
     )
-    c_lat, c_lon = (located[0], located[1]) if located else (lat, lon)
-    got, _date = imagery.fetch_nearmap_views(
-        c_lat, c_lon, chip_m=imagery.NEARMAP_DETAIL_CHIP_M, views=[name],
-        zoom=imagery.NEARMAP_DETAIL_ZOOM, purpose="detail",
-    )
-    img = got.get(name)
-    if img is None:
-        return []
-    if chip_dir is not None:
-        img.save(chip_dir / f"{site_id}_nearmap_detail_{name.lower()}.jpg", quality=90)
-    base = "Nearmap top-down" if name == "Vert" else f"Nearmap oblique ({name})"
-    return [(f"{base}, zoom-21 close-up", img)]
 
 
 def _classify_site_imagery(  # noqa: C901
@@ -457,7 +472,7 @@ def _classify_site_imagery(  # noqa: C901
     consistency_pass: bool = False,
     site_state: str | None = None,
     min_oblique_sides: int = 0,
-    existing_site_type: str = "",
+    write_gate_accepts: Callable[[dict[str, Any]], bool] | None = None,
 ) -> dict[str, Any]:
     """Classify one coordinate with the full Nearmap + bifurcated AI stack.
 
@@ -466,6 +481,11 @@ def _classify_site_imagery(  # noqa: C901
 
     ``reuse_chips_dirs``: classify already-saved JPEGs (no Nearmap fetch).
     Sites with no matching chips return ``error=no_saved_chips``.
+
+    ``write_gate_accepts``: the pipeline's write gate as a yes/no on one call.
+    With it, Nearmap sides are bought one at a time (North first) and buying
+    stops once the gate accepts the call, so a side is bought only while the
+    gate still holds the site out.
 
     FCC/TowerSource is the tower path (unique hit ≤25 m skips this). No DB
     hit is the rooftop path: pick the host building (parking-lot pin vs
@@ -581,6 +601,22 @@ def _classify_site_imagery(  # noqa: C901
                 "lon": lon,
             }
     skip_nearmap_fetch = skip_paid_imagery or reuse_saved
+    purchase_ok = (
+        bool(ac.NEARMAP_API_KEY)
+        and not ac.NAIP_ONLY
+        and (not skip_nearmap_fetch or library_reuse)
+    )
+    # With the write gate, the first pass stops at Vert + North for a call the
+    # escalation judges (see ac.escalation_judges). Claude's confirm and the
+    # escalation below buy each further side one at a time, and only while the gate
+    # holds the site out. Other calls and presence-only calls keep the first pass's
+    # own oblique rule.
+    post_confirm = (
+        write_gate_accepts is not None
+        and not presence_only
+        and purchase_ok
+        and env_flag("DISPUTE_EXTRA_OBLIQUES", True)
+    )
     if reuse_saved and not library_reuse:
         saved_pack = load_saved_chip_pack(reuse_dirs, site_id)
         if not saved_chip_pack_usable(saved_pack):
@@ -859,7 +895,7 @@ def _classify_site_imagery(  # noqa: C901
             db_backed=db_backed,
             osm_tower=osm_tower,
             nearmap_required=min_oblique_sides > 0,
-            existing_site_type=existing_site_type or None,
+            obliques_after_confirm=post_confirm,
         )
         primary_model = primary_provider
     else:
@@ -1387,9 +1423,6 @@ def _classify_site_imagery(  # noqa: C901
             confirm_views, used_crop = ac.build_cell_confirm_views(res, confirm_base())
         if used_crop and verbose:
             progress.step("dual-model on cell crop")
-        # Gemini's box before Claude can veto it: the close-up below zooms on it.
-        gemini_claim_box = ac.get_valid_asset_box(res) if res.get("cell_equipment") is True else None
-        gemini_claim_view = str(res.get("asset_view") or "")
         res, dual_model, cell_agree = ac.confirm_rooftop_cell_with_claude(
             res,
             clients,
@@ -1410,24 +1443,38 @@ def _classify_site_imagery(  # noqa: C901
         # side; with no claim yet, Gemini first looks at every view again. Gear
         # on one face only is common (8 of 13 gear sites in the 2026-10-08
         # direction test). DISPUTE_EXTRA_OBLIQUES=0 turns this off.
-        purchase_ok = (
-            bool(ac.NEARMAP_API_KEY)
-            and not ac.NAIP_ONLY
-            and (not skip_nearmap_fetch or library_reuse)
-        )
+        def gate_view(call: dict[str, Any], dual: str | None) -> dict[str, Any]:
+            # Without a gate the call is used as is (the old Claude qualification).
+            if write_gate_accepts is None:
+                return call
+            return write_gate_view(
+                call,
+                lat=lat,
+                lon=lon,
+                naip_geo=naip_geo,
+                nearmap_aoi_m=nearmap_aoi_m,
+                nearmap_views=nearmap_views,
+                nearmap_tier=nearmap_tier,
+                classification_stage=classification_stage,
+                escalation_model=escalation_model,
+                dual_model=dual,
+            )
+
         def needs_another_side() -> bool:
             # ``min_oblique_sides``: the pipeline re-checks a call that failed the
             # strict second pass with one more side than it had.
             seen = sum(1 for v in ALL_OBLIQUE_DIRECTIONS if v in nearmap_views)
-            return not site_qualified(res, cell_agree) or seen < min_oblique_sides
+            reached = classification_reached(gate_view(res, dual_model), cell_agree, write_gate_accepts)
+            return not reached or seen < min_oblique_sides
 
         if (
             needs_another_side()
-            and str(res.get("site_type") or "").strip().lower() in {"rooftop", "tower", "other"}
+            and ac.escalation_judges(res)
             and purchase_ok
             and env_flag("DISPUTE_EXTRA_OBLIQUES", True)
             and any(v in nearmap_views for v in ALL_OBLIQUE_DIRECTIONS)
         ):
+            bought = 0
             for stage in dispute_oblique_stages(nearmap_views, imagery.OBLIQUE_VIEWS):
                 if not needs_another_side():
                     break
@@ -1444,6 +1491,7 @@ def _classify_site_imagery(  # noqa: C901
                 if not extra:
                     continue
                 nearmap_views.update(extra)
+                bought += 1
                 nearmap_tier = nearmap_tier_for(nearmap_views)
                 if res.get("gemini_pre_escalation_cell") is not True:
                     # No gear claim yet: Gemini looks again with the new side.
@@ -1463,8 +1511,6 @@ def _classify_site_imagery(  # noqa: C901
                     again["gemini_pre_escalation_evidence"] = again.get("cell_equipment_evidence")
                     again["gemini_pre_escalation_gear"] = again.get("cell_gear_kind")
                     again = ac.enforce_rooftop_cell_requires_box(again, views)
-                    gemini_claim_box = ac.get_valid_asset_box(again)
-                    gemini_claim_view = str(again.get("asset_view") or "")
                     again_views, again_crop = ac.build_cell_confirm_views(again, confirm_base())
                     res, dual_again, cell_agree = ac.confirm_rooftop_cell_with_claude(
                         again, clients, again_views, already_escalated=False,
@@ -1499,41 +1545,20 @@ def _classify_site_imagery(  # noqa: C901
                 if agree_retry and (
                     not cell_agree
                     or _cell_conf(ac, retry) > _cell_conf(ac, res)
-                    or (site_qualified(retry, True) and not site_qualified(res, cell_agree))
+                    or (
+                        # Judged with the model it would leave behind (see the adoption below).
+                        classification_reached(
+                            gate_view(retry, dual_retry or dual_model), True, write_gate_accepts
+                        )
+                        and not classification_reached(
+                            gate_view(res, dual_model), cell_agree, write_gate_accepts
+                        )
+                    )
                 ):
                     res, dual_model, cell_agree = retry, dual_retry or dual_model, True
+            if verbose and bought and write_gate_accepts is not None and not needs_another_side():
+                progress.step(f"classification reached after {bought} more side(s) — stop")
             views = build_views(nearmap_views)
-        # Still disputed, or Claude's yes is below the imagery-only bar (the
-        # 2026-11-02 true holdouts sat at 0.62 / 0.72): buy a zoom-21 close-up of
-        # Gemini's box and let Claude judge the gear itself. Off by default
-        # (DETAIL_ZOOM_CROP=1 turns it on): through 2026-11-03 it ran 370 times,
-        # cost ~0.29 MB each and never confirmed a site.
-        weak_agree = cell_agree and (
-            ac.normalize_confidence(res.get("cell_equipment_confidence")) or 0.0
-        ) < MIN_IMAGERY_ONLY_CELL_CONFIDENCE
-        if (
-            (not cell_agree or weak_agree)
-            and str(res.get("site_type") or "").strip().lower() == "rooftop"
-            and gemini_claim_box
-            and detail_view_name(gemini_claim_view)
-            and purchase_ok
-            and env_flag("DETAIL_ZOOM_CROP", False)
-        ):
-            detail_views = fetch_detail_views(
-                lat, lon, gemini_claim_box, gemini_claim_view,
-                chip_dir=chip_dir, site_id=site_id,
-            )
-            if verbose:
-                progress.step(
-                    "zoom-21 close-up of Gemini's box"
-                    + ("" if detail_views else " — no coverage")
-                )
-            res, detail_agree = ac.confirm_rooftop_cell_on_detail(
-                res, clients, detail_views,
-                gemini_box=gemini_claim_box, gemini_view=gemini_claim_view,
-            )
-            if detail_agree:
-                dual_model, cell_agree = "claude", True
         if dual_model and not escalation_model:
             escalation_model = dual_model
             escalation_reason_str = escalation_reason_str or (

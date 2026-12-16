@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from enrichment.constants import BUCKET_OTHER, BUCKET_POTENTIAL_UPDATE
-from enrichment.pipeline import _collect_apply_rows, _status_counts
+from enrichment.pipeline import _collect_apply_rows, _leave_failures_for, _status_counts
 from enrichment.sf_ops import (
     apply_updates_batch,
     attempted_field,
@@ -220,6 +220,44 @@ class DuplicateFlagTests(unittest.TestCase):
                 self._retries(client, "a07"),
                 [({"LLM_Classified__c": False, "LLM_Holdout__c": True, FIELD: WHEN}, None)],
             )
+
+
+@patch.dict(os.environ, ON)
+class LeaveFailuresTests(unittest.TestCase):
+    """Only the presence-only path (CONFIRM_ROOFTOP=1) leaves failures unchanged.
+
+    A typed Site_Type__c used to be enough. Standard runs then wrote failed
+    holdouts with the attempt date only, so LLM_Classified stayed true.
+    """
+
+    TYPED = {"Id": "a11", "Site_Type__c": "Rooftop"}
+
+    def test_standard_run_dequeues_typed_failures(self):
+        with patch.dict(os.environ, {"CONFIRM_ROOFTOP": "0"}):
+            leave = _leave_failures_for([self.TYPED])
+        self.assertFalse(leave)
+        miss = _miss("a11", reason="rooftop_no_cell_equipment")
+        self.assertEqual(_collect([miss], leave_failures=leave), [miss])
+        self.assertFalse(miss.get("attempt_only"))
+        payload = build_row_payload(miss)
+        self.assertIs(payload["LLM_Classified__c"], False)
+        self.assertIs(payload["LLM_Holdout__c"], True)
+
+    def test_presence_run_leaves_typed_failures_unchanged(self):
+        with patch.dict(os.environ, {"CONFIRM_ROOFTOP": "1"}):
+            leave = _leave_failures_for([self.TYPED])
+        self.assertTrue(leave)
+        miss = _miss("a12", reason="rooftop_no_cell_equipment")
+        _collect([miss], leave_failures=leave)
+        self.assertTrue(miss.get("attempt_only"))
+        self.assertEqual(build_row_payload(miss), {FIELD: WHEN})
+
+    def test_untyped_and_empty_runs_never_leave_failures(self):
+        with patch.dict(os.environ, {"CONFIRM_ROOFTOP": "1"}):
+            self.assertFalse(_leave_failures_for([{"Id": "a13", "Site_Type__c": ""}]))
+            self.assertFalse(_leave_failures_for([]))
+        with patch.dict(os.environ, {"CONFIRM_ROOFTOP": "0"}):
+            self.assertFalse(_leave_failures_for([{"Id": "a14", "Site_Type__c": None}, self.TYPED]))
 
 
 if __name__ == "__main__":

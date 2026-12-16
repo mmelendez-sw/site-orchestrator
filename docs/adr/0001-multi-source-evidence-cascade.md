@@ -1,6 +1,7 @@
 # ADR 0001: Multi-source evidence cascade for rooftop verification (ICEMAN)
 
 - **Status:** Accepted. Since commit 5d6a201 the footprint pin check, saved/cached Nearmap reuse, Mapillary (may confirm), ULS + OpenCelliD signals and the consistency re-check are on by default.
+- **Update 2026-12-15:** OpenCelliD was removed (no API key in use; `enrichment/signals/opencellid.py` deleted). ULS and OSM antenna tags are the signal sources; the OpenCelliD rows below are historical.
 - **Update 2026-10-28:** the `state_ortho` source was removed (never enabled in a production run). Mapillary is the only supplemental imagery source; `state_ortho` and `STATE_ORTHO_SOURCES` below are historical.
 - **Date:** 2026-10-07
 - **Owner:** Matt Melendez
@@ -83,7 +84,7 @@ Run evidence in tiers ordered by cost. Each tier can only *add* evidence. The ex
 
 - **Rooftop "confirmed"** still requires Nearmap angled views plus dual-model agreement and a located asset (`enrichment/bucketing.py`).
 - **Rooftop "no asset"** (audit unqualify) still requires Nearmap angled views with no gear seen by any model, no hedging, no stealth host, and no registry record within 100 m (`enrichment/connectx_audit.py`).
-- **`SUPPLEMENTAL_CAN_CONFIRM=1`** (default off) lets a street-level view stand in for an angled view in the rooftop confirm gate, still requiring dual-model agreement and an asset box on that view. `Verified_Site_Source__c` is then **Google Map** for Mapillary. State orthoimagery has no picklist value yet, so those confirmations are held out until a Salesforce admin adds `State Orthoimagery`.
+- **`SUPPLEMENTAL_CAN_CONFIRM`** (default on; `0` turns it off) lets a street-level view stand in for an angled view in the rooftop confirm gate, still requiring dual-model agreement and an asset box on that view. `Verified_Site_Source__c` is then **Google Map** for Mapillary. State orthoimagery has no picklist value yet, so those confirmations are held out until a Salesforce admin adds `State Orthoimagery`.
 - **Signals never write by themselves.** They are evidence columns and inputs to prioritization. A strong ULS hit raises the site's priority for Nearmap; it does not confirm the site.
 
 ### Configuration (all off by default)
