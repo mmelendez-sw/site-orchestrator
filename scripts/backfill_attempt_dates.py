@@ -47,6 +47,7 @@ from enrichment.sf_ops import (  # noqa: E402
     COLLECTION_LIMIT,
     attempted_field,
     query_all,
+    update_sites_collection,
 )
 from paths import data_root, runs_dir  # noqa: E402
 
@@ -148,19 +149,8 @@ def history_from_salesforce(client) -> dict[str, tuple[str, str]]:
 
 
 def _send(client, updates: list[tuple[str, dict[str, str]]]) -> list[str | None]:
-    """sObject Collections PATCH that saves through duplicate-rule matches."""
-    body = {
-        "allOrNone": False,
-        "records": [{"attributes": {"type": "Site__c"}, "id": i, **p} for i, p in updates],
-    }
-    reply = client.sf.restful(
-        "composite/sobjects", method="PATCH", json=body, headers=_ALLOW_DUPLICATES
-    )
-    return [
-        None if item.get("success")
-        else "; ".join(f"{e.get('statusCode')}: {e.get('message')}" for e in item.get("errors") or [])
-        for item in reply
-    ]
+    """sObject Collections PATCH that saves through duplicate-rule matches; never Qualified."""
+    return update_sites_collection(client, updates, headers=_ALLOW_DUPLICATES)
 
 
 def current_values(client, ids: list[str], field: str) -> dict[str, tuple[str, str]]:

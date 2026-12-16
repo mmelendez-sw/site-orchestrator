@@ -54,6 +54,7 @@ from enrichment.connectx_audit import (  # noqa: E402
     site_acq_owner_id,
 )
 from enrichment.reconcile_pull import PULL_LEDGER_CSV, read_pull_ledger  # noqa: E402
+from enrichment.stage_guard import QUALIFIED_REFUSAL, qualified_keys, site_key  # noqa: E402
 
 POOL_OWNER_NAME = "Site Acquisition Team"
 REPLACEMENT_STAGE = "New/Unreviewed"
@@ -362,25 +363,36 @@ def filter_live(
 
 
 def apply_plan(sf, plan: list[dict[str, str]], *, today: date) -> None:
-    """Write OwnerId + Site_Assignment_Date__c for every planned swap (in place)."""
+    """Write OwnerId + Site_Assignment_Date__c for every planned swap (in place).
+
+    A Qualified (Converted) replacement is never written: its row fails with the refusal.
+    """
     todo = [row for row in plan if row["status"] == "planned"]
     for chunk in _chunks(todo):
-        body = {
-            "allOrNone": False,
-            "records": [
-                {
-                    "attributes": {"type": "Site__c"},
-                    "id": row["replacement_id"],
-                    "OwnerId": row["rep_owner_id"],
-                    "Site_Assignment_Date__c": today.isoformat(),
-                }
-                for row in chunk
-            ],
-        }
-        result = sf.restful("composite/sobjects", method="PATCH", json=body)
+        refused = qualified_keys(sf, [row["replacement_id"] for row in chunk])
+        sent = [row for row in chunk if site_key(row["replacement_id"]) not in refused]
+        results = []
+        if sent:
+            body = {
+                "allOrNone": False,
+                "records": [
+                    {
+                        "attributes": {"type": "Site__c"},
+                        "id": row["replacement_id"],
+                        "OwnerId": row["rep_owner_id"],
+                        "Site_Assignment_Date__c": today.isoformat(),
+                    }
+                    for row in sent
+                ],
+            }
+            results = sf.restful("composite/sobjects", method="PATCH", json=body)
         stamp = datetime.now().isoformat(timespec="seconds")
-        for row, item in zip(chunk, result):
+        for row in chunk:
             row["swapped_at"] = stamp
+            if site_key(row["replacement_id"]) in refused:
+                row["status"] = "failed"
+                row["error"] = QUALIFIED_REFUSAL
+        for row, item in zip(sent, results):
             if item.get("success"):
                 row["status"] = "applied"
             else:

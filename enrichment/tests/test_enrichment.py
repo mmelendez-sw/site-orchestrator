@@ -1160,6 +1160,9 @@ class _FakeSF:
     def __init__(self, site_sobject):
         self.Site__c = site_sobject
 
+    def query_all(self, soql):  # stage guard lookup: no Qualified (Converted) sites here
+        return {"records": []}
+
 
 class _FakeClient:
     def __init__(self, site_sobject):

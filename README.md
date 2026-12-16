@@ -124,7 +124,7 @@ Each can be turned off with `0` / `none`. Full list of knobs: [docs/configuratio
 | Disputed-site obliques | `DISPUTE_EXTRA_OBLIQUES`, `OBLIQUE_STOP_ON_CLASSIFIED` | Buy the oblique directions not yet seen, one at a time (North, East, South, West), only while the write gate would still hold the site out. Buying stops as soon as the gate accepts the call. Calls typed `unclear` keep the old first pass (North and East together, unless North locks). `OBLIQUE_STOP_ON_CLASSIFIED=0` restores the old stop (Claude's qualification) and the North lock on the first pass |
 | OSM prefilter | `OSM_PREFILTER` | Overpass check before Nearmap when NAIP is inconclusive |
 
-`FORCE_ROOF_SCOUT=1` (off) always buys the wide scout for large roofs such as arenas.
+`FORCE_ROOF_SCOUT=1` (off) buys the wide scout for large roofs such as arenas. It never overrides `NAIP_ONLY`, and where saved chips are reused it reads cached tiles only, so it never buys there.
 
 ## Nearmap spend
 

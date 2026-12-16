@@ -49,6 +49,7 @@ from enrichment.constants import (
     SF_QUERY_FIELDS,
     SITE_ACQ_TEAM_OWNER_ID,
 )
+from enrichment.stage_guard import reject_qualified_stages
 from envutil import env_float
 
 VERDICT_CONFIRMED = "confirmed"
@@ -157,6 +158,7 @@ def build_connectx_audit_query(
     were flagged by the NAIP rooftop confirm, which is what is re-checked.
     """
     stage_list = [s for s in (stages or CONNECTX_AUDIT_STAGE_FILTER) if str(s).strip()]
+    reject_qualified_stages(stage_list)
     owner_op = "=" if pool else "!="
     clauses = [
         "Site_Type__c = 'Rooftop'",

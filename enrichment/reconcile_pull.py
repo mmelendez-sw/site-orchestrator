@@ -34,6 +34,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from enrichment.connectx_audit import site_acq_owner_id  # noqa: E402
+from enrichment.stage_guard import QUALIFIED_REFUSAL, qualified_keys, site_key  # noqa: E402
 
 PULL_LEDGER_CSV = "pull_ledger.csv"
 PULL_COLUMNS = (
@@ -161,20 +162,35 @@ def read_pull_ledger(path: Path) -> list[dict[str, str]]:
 
 
 def apply_pull(sf, candidates: Sequence[PullCandidate], *, pool_owner_id: str) -> list[dict]:
-    """OwnerId → pool for each candidate; ledger rows with per-site status."""
+    """OwnerId → pool for each candidate; ledger rows with per-site status.
+
+    A Qualified (Converted) site is never written: its row fails with the refusal.
+    """
     rows: list[dict] = []
     for chunk in _chunks(list(candidates)):
-        body = {
-            "allOrNone": False,
-            "records": [
-                {"attributes": {"type": "Site__c"}, "id": c.site_id, "OwnerId": pool_owner_id}
-                for c in chunk
-            ],
-        }
-        result = sf.restful("composite/sobjects", method="PATCH", json=body)
+        refused = qualified_keys(sf, [c.site_id for c in chunk])
+        sent = [c for c in chunk if site_key(c.site_id) not in refused]
+        outcomes = iter(())
+        if sent:
+            body = {
+                "allOrNone": False,
+                "records": [
+                    {"attributes": {"type": "Site__c"}, "id": c.site_id, "OwnerId": pool_owner_id}
+                    for c in sent
+                ],
+            }
+            outcomes = iter(sf.restful("composite/sobjects", method="PATCH", json=body))
         stamp = datetime.now().isoformat(timespec="seconds")
-        for cand, item in zip(chunk, result):
-            ok = bool(item.get("success"))
+        for cand in chunk:
+            if site_key(cand.site_id) in refused:
+                ok, error = False, QUALIFIED_REFUSAL
+            else:
+                item = next(outcomes)
+                ok = bool(item.get("success"))
+                error = "" if ok else "; ".join(
+                    f"{e.get('statusCode')}: {e.get('message')}"
+                    for e in item.get("errors") or []
+                )
             rows.append(
                 {
                     "pulled_at": stamp,
@@ -185,12 +201,7 @@ def apply_pull(sf, candidates: Sequence[PullCandidate], *, pool_owner_id: str) -
                     "state": cand.state,
                     "assigned_on": cand.assigned_on,
                     "status": "applied" if ok else "failed",
-                    "error": ""
-                    if ok
-                    else "; ".join(
-                        f"{e.get('statusCode')}: {e.get('message')}"
-                        for e in item.get("errors") or []
-                    ),
+                    "error": error,
                 }
             )
     return rows

@@ -138,6 +138,9 @@ class _DupSF:
             return DUP_ERROR
         return None
 
+    def query_all(self, soql):  # stage guard lookup: no Qualified (Converted) sites here
+        return {"records": []}
+
     def update(self, sf_id, payload, headers=None):
         error = self._one(sf_id, payload, headers)
         if error:

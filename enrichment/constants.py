@@ -99,12 +99,15 @@ CONNECTX_AUDIT_STAGE_FILTER = (
     "Outreach - Verified",
 )
 
-# Left out of blank-site batches unless STAGES names the stage; always left out of
-# explicit-Id batches and the geocode script. Qualified and Unqualified are ICEMAN policy.
+# Qualified (Converted) is an opportunity: no run selects it and no write touches it
+# (enrichment/stage_guard.py). Working - Connected and Unqualified are left out of
+# blank-site batches unless STAGES names them; explicit-Id batches and the geocode
+# script always leave all four out.
+QUALIFIED_STAGE = "Qualified (Converted)"
 EXCLUDED_STAGE_FILTER = (
     "Working-Connected",
     "Working - Connected",
-    "Qualified (Converted)",
+    QUALIFIED_STAGE,
     "Unqualified",
 )
 

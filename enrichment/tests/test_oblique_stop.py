@@ -14,7 +14,7 @@ from unittest.mock import patch
 from classifier.asset_classifier import escalation_judges
 from enrichment import pipeline
 from enrichment.bucketing import MATCH_SOURCE_NONE
-from enrichment.naip_classify import classification_reached, site_qualified, write_gate_view
+from enrichment.naip_classify import classification_reached, other_locked, site_qualified, write_gate_view
 
 # A rooftop the write gate writes: Claude agrees on a compact North box, on Nearmap.
 RESOLVED_ROOFTOP = {
@@ -162,6 +162,29 @@ class EscalationJudgesTests(unittest.TestCase):
         for res in ({"site_type": "unclear"}, {"site_type": ""}, {"site_type": None}, {}):
             with self.subTest(res=res):
                 self.assertFalse(escalation_judges(res))
+
+
+class OtherLockTests(unittest.TestCase):
+    """The first pass's empty-lot lock, read by the dispute loop (``other`` only)."""
+
+    def test_an_other_the_first_pass_locks_is_locked(self):
+        self.assertTrue(other_locked({"site_type": "other", "site_confidence": 0.93, "cell_equipment": False}))
+        self.assertTrue(other_locked({"site_type": " Other ", "site_confidence": 0.90, "cell_equipment": False}))
+
+    def test_an_other_below_the_bar_or_with_gear_is_not_locked(self):
+        self.assertFalse(other_locked({"site_type": "other", "site_confidence": 0.89, "cell_equipment": False}))
+        self.assertFalse(other_locked({"site_type": "other", "site_confidence": 0.95, "cell_equipment": True}))
+
+    def test_rooftop_and_tower_keep_the_write_gate_as_their_stop(self):
+        self.assertFalse(other_locked({
+            "site_type": "rooftop", "site_confidence": 0.95,
+            "cell_equipment": False, "cell_equipment_confidence": 0.95,
+        }))
+        self.assertFalse(other_locked({"site_type": "tower", "site_confidence": 0.95, "cell_equipment": False}))
+
+    def test_a_blank_or_missing_call_is_not_locked(self):
+        self.assertFalse(other_locked({}))
+        self.assertFalse(other_locked({"site_type": None, "site_confidence": 0.99, "cell_equipment": False}))
 
 
 if __name__ == "__main__":

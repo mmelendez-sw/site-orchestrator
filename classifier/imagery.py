@@ -817,12 +817,13 @@ def _stitch_view(lat: float, lon: float, chip_m: float, view: str,
     return canvas
 
 
-def _cached_capture_date(lat: float, lon: float, chip_m: float, view: str) -> str | None:
+def _cached_capture_date(lat: float, lon: float, chip_m: float, view: str,
+                         zoom: int | None = None) -> str | None:
     """Newest cached survey date holding every tile this view needs, or None."""
     root = _tile_cache_dir()
     if root is None or not root.is_dir():
         return None
-    zoom = NEARMAP_VERT_ZOOM if view == "Vert" else NEARMAP_OBLIQUE_ZOOM
+    zoom = zoom or (NEARMAP_VERT_ZOOM if view == "Vert" else NEARMAP_OBLIQUE_ZOOM)
     x0, x1, y0, y1 = _tile_range(lat, lon, chip_m / 2.0, zoom)
     for date_dir in sorted((p for p in root.iterdir() if p.is_dir()), reverse=True):
         tile_dir = date_dir / view / str(zoom)
@@ -835,20 +836,23 @@ def _cached_capture_date(lat: float, lon: float, chip_m: float, view: str) -> st
 
 
 def cached_nearmap_views(lat: float, lon: float, chip_m: float = NEARMAP_CHIP_M,
-                         views: list[str] | None = None) -> tuple[dict, str | None]:
+                         views: list[str] | None = None, *,
+                         zoom: int | None = None) -> tuple[dict, str | None]:
     """Nearmap views rebuilt only from the on-disk tile cache (never billed).
 
     Tiles bought for neighbouring sites often cover this pin too. A view is
     used only when every tile it needs is cached for one survey date.
+    ``zoom`` overrides the per-view zoom (the forced scout reads zoom 19).
     Returns ({view_name: PIL.Image}, newest capture date).
     """
     result: dict[str, Any] = {}
     dates: list[str] = []
     for view in (views if views is not None else NEARMAP_VIEWS):
-        capture = _cached_capture_date(lat, lon, chip_m, view)
+        capture = _cached_capture_date(lat, lon, chip_m, view, zoom)
         if capture is None:
             continue
-        canvas = _stitch_view(lat, lon, chip_m, view, capture, purpose="cache", cache_only=True)
+        canvas = _stitch_view(lat, lon, chip_m, view, capture, zoom=zoom,
+                              purpose="cache", cache_only=True)
         if canvas is not None:
             result[view] = canvas
             dates.append(capture)

@@ -207,6 +207,9 @@ class _BatchSF:
         self.fail_ids = set(fail_ids)
         self.collection_calls: list[list[dict]] = []
 
+    def query_all(self, soql):  # stage guard lookup: no Qualified (Converted) sites here
+        return {"records": []}
+
     def restful(self, path, method="GET", json=None, **_kwargs):
         assert path == "composite/sobjects" and method == "PATCH"
         records = json["records"]

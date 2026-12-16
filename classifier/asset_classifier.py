@@ -22,6 +22,7 @@ Notes:
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from anthropic import Anthropic
@@ -1802,7 +1803,9 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
                         db_backed: bool = False,
                         osm_tower: bool = False,
                         nearmap_required: bool = False,
-                        obliques_after_confirm: bool = False) -> tuple[dict, dict, str | None, str, list]:
+                        obliques_after_confirm: bool = False,
+                        vert_tower_lock: Callable[[dict], bool] | None = None,
+                        ) -> tuple[dict, dict, str | None, str, list]:
     """NAIP screen, then Nearmap Vert+obliques unless a cheaper lock applies.
 
     Skip paid imagery when: a DB-backed NAIP tower already decided cell at
@@ -1818,6 +1821,10 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
     accepts the call (see ``naip_classify``). Any other call keeps the old first
     pass. The no-coverage fallback below still buys the remaining sides, since there
     is nothing to judge.
+
+    ``vert_tower_lock``: when given, a NAIP tower is classified on Vert alone first.
+    If the callable accepts that call, no oblique is bought and the result carries
+    ``vert_first_lock``. Otherwise the pass goes on as described above.
     """
     nearmap_views: dict = {}
     nearmap_date = None
@@ -1888,6 +1895,17 @@ def classify_with_tiers(lat: float, lon: float, img: Image.Image | None,
         _step_done("Nearmap vert", "no coverage")
         return res, nearmap_views, nearmap_date, "no_coverage", views
     _step_done("Nearmap vert")
+
+    # Tower-first: a NAIP tower that the Vert view alone locks by the write gate's tower
+    # bar needs no oblique. The lock is final: the caller buys no further Nearmap pack
+    # for it, even when the write gate later holds the row.
+    if vert_tower_lock is not None and str(res.get("site_type") or "").strip().lower() == "tower":
+        vert_res, vert_views = classify_pack()
+        _step_done("classify (Nearmap Vert)", _brief_pass_result(vert_res))
+        if vert_tower_lock(vert_res):
+            vert_res["vert_first_lock"] = True
+            _step_done("Nearmap obliques", "tower locked on Vert, none bought")
+            return vert_res, nearmap_views, nearmap_date, "vert_only", vert_views
 
     missing = [v for v in OBLIQUE_VIEWS if v not in nearmap_views]
     # Staggered obliques: buy the first one, and the rest only when the

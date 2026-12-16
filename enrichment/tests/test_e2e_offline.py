@@ -27,6 +27,10 @@ NAIP_META = {"image_date": "2025-06-01", "naip_year": "2025", "image_age_years":
 
 TOWER_ID = "a0ZE2ETOWER00001"
 ROOF_ID = "a0ZE2EROOF000001"
+OTHER_ID = "a0ZE2EOTHER00001"  # empty lot the first pass locks
+OPEN_LOT_ID = "a0ZE2EOPEN00001"  # empty lot the first pass does not lock
+VERT_TOWER_ID = "a0ZE2EVERTTOWER01"  # tower the Vert view alone locks
+VERT_REFUSED_ID = "a0ZE2EVERTREFUSE"  # tower whose Vert view shows no gear; the oblique shows it
 
 REPLIES = {
     TOWER_ID: {
@@ -52,7 +56,62 @@ REPLIES = {
                     "cell_gear_kind": "sector_panel", "asset_box_2d": [420, 430, 520, 540],
                     "asset_view": "Nearmap oblique (North)"},
     },
+    OTHER_ID: {
+        "naip": {"site_type": "other", "site_confidence": 0.6, "site_evidence": "open lot",
+                 "cell_equipment": False, "cell_equipment_confidence": 0.1,
+                 "cell_equipment_evidence": "", "cell_gear_kind": "unclear"},
+        "nearmap": {"site_type": "other", "site_confidence": 0.93,
+                    "site_evidence": "gravel lot, no structure",
+                    "cell_equipment": False, "cell_equipment_confidence": 0.1,
+                    "cell_equipment_evidence": "", "cell_gear_kind": "unclear"},
+    },
+    OPEN_LOT_ID: {
+        "naip": {"site_type": "other", "site_confidence": 0.6, "site_evidence": "open lot",
+                 "cell_equipment": False, "cell_equipment_confidence": 0.1,
+                 "cell_equipment_evidence": "", "cell_gear_kind": "unclear"},
+        "nearmap": {"site_type": "other", "site_confidence": 0.8,
+                    "site_evidence": "gravel lot, unclear",
+                    "cell_equipment": False, "cell_equipment_confidence": 0.1,
+                    "cell_equipment_evidence": "", "cell_gear_kind": "unclear"},
+    },
+    VERT_TOWER_ID: {
+        "naip": {"site_type": "tower", "tower_subtype": "monopole", "site_confidence": 0.9,
+                 "site_evidence": "monopole with long shadow", "cell_equipment": True,
+                 "cell_equipment_confidence": 0.9, "cell_equipment_evidence": "sector antennas",
+                 "cell_gear_kind": "sector_panel"},
+        "nearmap": {"site_type": "tower", "tower_subtype": "monopole", "site_confidence": 0.93,
+                    "site_evidence": "monopole", "cell_equipment": True,
+                    "cell_equipment_confidence": 0.92,
+                    "cell_equipment_evidence": "three sector antenna panels on the monopole",
+                    "cell_gear_kind": "sector_panel", "asset_box_2d": [430, 440, 560, 560],
+                    "asset_view": "Nearmap top-down"},
+    },
+    VERT_REFUSED_ID: {
+        "naip": {"site_type": "tower", "tower_subtype": "monopole", "site_confidence": 0.9,
+                 "site_evidence": "monopole with long shadow", "cell_equipment": True,
+                 "cell_equipment_confidence": 0.9, "cell_equipment_evidence": "sector antennas",
+                 "cell_gear_kind": "sector_panel"},
+        # Seen from above the pole shows no gear; the North oblique shows the antennas.
+        "nearmap_vert": {"site_type": "tower", "tower_subtype": "monopole", "site_confidence": 0.9,
+                         "site_evidence": "pole seen from above, gear not visible", "cell_equipment": False,
+                         "cell_equipment_confidence": 0.3, "cell_equipment_evidence": "",
+                         "cell_gear_kind": "unclear"},
+        "nearmap": {"site_type": "tower", "tower_subtype": "monopole", "site_confidence": 0.93,
+                    "site_evidence": "monopole", "cell_equipment": True,
+                    "cell_equipment_confidence": 0.92,
+                    "cell_equipment_evidence": "three sector antenna panels on the monopole",
+                    "cell_gear_kind": "sector_panel", "asset_box_2d": [430, 440, 560, 560],
+                    "asset_view": "Nearmap oblique (North)"},
+    },
 }
+
+
+EMPTY_LOTS = (OTHER_ID, OPEN_LOT_ID)
+# Claude's answer for the empty lots: an empty lot again (no gear, so no rooftop is confirmed).
+_EMPTY_LOT_CLAUDE = {"site_type": "other", "site_confidence": 0.8,
+                     "site_evidence": "gravel lot, no structure", "cell_equipment": False,
+                     "cell_equipment_confidence": 0.1, "cell_equipment_evidence": "",
+                     "cell_gear_kind": "unclear"}
 
 
 class _GeminiModels:
@@ -66,6 +125,10 @@ class _GeminiModels:
         assert config.response_schema is not None
         site = _current_site(contents)
         stage = "nearmap" if any("Nearmap" in label for label in labels) else "naip"
+        # A Vert-only call gets the site's top-down reply when it has one.
+        if (stage == "nearmap" and "nearmap_vert" in REPLIES[site]
+                and not any("oblique" in label.lower() for label in labels)):
+            stage = "nearmap_vert"
         self.log.append((site, stage, model))
 
         class Resp:
@@ -93,7 +156,8 @@ class _ClaudeMessages:
         class Block:
             type = "tool_use"
             name = tool_choice["name"]
-            input = {"site_type": "rooftop", "site_confidence": 0.9,
+            empty_lot = _SITE_BY_THREAD.get("site") in EMPTY_LOTS
+            input = _EMPTY_LOT_CLAUDE if empty_lot else {"site_type": "rooftop", "site_confidence": 0.9,
                      "site_evidence": "roof with antennas", "cell_equipment": True,
                      "cell_equipment_confidence": 0.9,
                      "cell_equipment_evidence": "sector panels visible in the crop",
@@ -130,6 +194,9 @@ class _SObject:
 class _SF:
     def __init__(self):
         self.Site__c = _SObject()
+
+    def query_all(self, soql):  # stage guard lookup: no Qualified (Converted) sites here
+        return {"records": []}
 
 
 class _Client:
@@ -231,10 +298,11 @@ class OfflineEndToEndTests(unittest.TestCase):
             chips = sorted(p.name for p in (root / "run" / "chips").iterdir())
 
         tower, roof = detail[TOWER_ID], detail[ROOF_ID]
-        # Tower: NAIP screen + Flash confirm + Nearmap pass, locked solo (no Claude).
+        # Tower: NAIP screen + Flash confirm, then Nearmap Vert alone locks it (no Claude,
+        # and no oblique bought: NEARMAP_VERT_TOWER_FIRST is on by default).
         self.assertEqual(tower["bucket"], "potential_update")
         self.assertEqual(tower["update_site_type"], "Monopole")
-        self.assertEqual(tower["nearmap_tier"], "full")
+        self.assertEqual(tower["nearmap_tier"], "vert_only")
         self.assertEqual(tower["dual_model_resolution"], "gemini_strong_solo")
         self.assertEqual(tower["sf_update_status"], "updated")
         # Rooftop: Nearmap obliques + a confident, named, unhedged Claude crop yes.
@@ -263,7 +331,7 @@ ROOF_SITE = {"Id": ROOF_ID, "Site_Latitude__c": 44.0, "Site_Longitude__c": -88.0
 class ObliqueStopEndToEndTests(unittest.TestCase):
     """Obliques are bought one at a time, and buying stops once the write gate accepts."""
 
-    def _run(self, sites, *, env_extra=None, veto=None):
+    def _run(self, sites, *, env_extra=None, veto=None, vert_lock=None):
         """``veto``: None (Claude agrees), "until_east" (refuses any confirm with no
         East view) or "always" (refuses every confirm)."""
         import enrichment.metrics as metrics_mod
@@ -321,7 +389,9 @@ class ObliqueStopEndToEndTests(unittest.TestCase):
                         patch.object(naip_classify, "_build_clients", return_value=clients), \
                         patch.object(llm, "GEMINI_LIMITER", llm.RateLimiter(0)), \
                         patch.object(llm, "CLAUDE_LIMITER", llm.RateLimiter(0)), \
-                        patch.object(ac, "confirm_rooftop_cell_with_claude", new=confirm):
+                        patch.object(ac, "confirm_rooftop_cell_with_claude", new=confirm), \
+                        patch.object(naip_classify, "vert_only_tower_locks",
+                                     new=vert_lock or naip_classify.vert_only_tower_locks):
                     summary = run_enrichment(
                         sf_client=sf,
                         sql_connection=_EmptySql(),
@@ -361,6 +431,115 @@ class ObliqueStopEndToEndTests(unittest.TestCase):
         _summary, detail, _sides, _sf = self._run(
             [ROOF_SITE], env_extra={"OBLIQUE_STOP_ON_CLASSIFIED": "0"})
         self.assertEqual(detail[ROOF_ID]["bucket"], "potential_update", detail[ROOF_ID]["holdout_reason"])
+
+
+    @staticmethod
+    def _lot(site_id):
+        return {"Id": site_id, "Site_Latitude__c": 44.0, "Site_Longitude__c": -88.0,
+                "Stage__c": "Outreach - Verified"}
+
+    @staticmethod
+    def _later_sides(sides):
+        """Requests for the sides the first pass does not buy: East, South, West."""
+        return [views for views in sides if views and any(v in ("East", "South", "West") for v in views)]
+
+    def test_an_empty_lot_the_first_pass_locks_buys_no_later_side_when_the_stop_is_on(self):
+        _summary, detail, sides, _sf = self._run(
+            [self._lot(OTHER_ID)], env_extra={"DISPUTE_OTHER_LOCK_STOP": "1"})
+        self.assertEqual(self._later_sides(sides), [])
+        self.assertEqual(detail[OTHER_ID]["pre_dispute_other_locked"], "1")
+        self.assertEqual(detail[OTHER_ID]["dispute_sides_bought"], "0")
+        self.assertNotEqual(detail[OTHER_ID]["bucket"], "potential_update")
+
+    def test_with_the_stop_off_a_locked_empty_lot_still_buys_every_later_side(self):
+        _summary, detail, sides, _sf = self._run([self._lot(OTHER_ID)])
+        self.assertEqual(self._later_sides(sides), [["East"], ["South"], ["West"]])
+        self.assertEqual(detail[OTHER_ID]["pre_dispute_other_locked"], "1")  # recorded either way
+        self.assertEqual(detail[OTHER_ID]["dispute_sides_bought"], "3")
+
+    def test_an_empty_lot_the_first_pass_does_not_lock_keeps_buying_with_the_stop_on(self):
+        _summary, detail, sides, _sf = self._run(
+            [self._lot(OPEN_LOT_ID)], env_extra={"DISPUTE_OTHER_LOCK_STOP": "1"})
+        self.assertEqual(self._later_sides(sides), [["East"], ["South"], ["West"]])
+        self.assertEqual(detail[OPEN_LOT_ID]["pre_dispute_other_locked"], "0")
+        self.assertEqual(detail[OPEN_LOT_ID]["dispute_sides_bought"], "3")
+
+    def test_vert_tower_first_writes_a_tower_the_vert_view_locks_without_an_oblique(self):
+        _summary, detail, fetched, _sf = self._run(
+            [self._lot(VERT_TOWER_ID)])
+        self.assertEqual(fetched, [["Vert"]])
+        self.assertEqual(detail[VERT_TOWER_ID]["vert_first_lock"], "1")
+        self.assertEqual(detail[VERT_TOWER_ID]["nearmap_tier"], "vert_only")
+        self.assertEqual(detail[VERT_TOWER_ID]["bucket"], "potential_update",
+                         detail[VERT_TOWER_ID]["holdout_reason"])
+
+    def test_the_kill_switch_restores_the_north_first_pass(self):
+        _summary, detail, fetched, _sf = self._run(
+            [self._lot(VERT_TOWER_ID)], env_extra={"NEARMAP_VERT_TOWER_FIRST": "0"})
+        self.assertEqual(fetched, [["Vert"], ["North"]])
+        self.assertEqual(detail[VERT_TOWER_ID]["vert_first_lock"], "0")
+        self.assertEqual(detail[VERT_TOWER_ID]["bucket"], "potential_update",
+                         detail[VERT_TOWER_ID]["holdout_reason"])
+
+    def test_vert_tower_first_buys_north_when_the_vert_view_does_not_lock(self):
+        _summary, detail, fetched, _sf = self._run(
+            [self._lot(VERT_REFUSED_ID)])
+        self.assertEqual(fetched, [["Vert"], ["North"]])
+        self.assertEqual(detail[VERT_REFUSED_ID]["vert_first_lock"], "0")
+        self.assertEqual(detail[VERT_REFUSED_ID]["bucket"], "potential_update",
+                         detail[VERT_REFUSED_ID]["holdout_reason"])
+
+    def test_a_vert_lock_the_gate_refuses_is_held_without_north(self):
+        # Force the Vert-only call through the lock. The gate still judges it: no gear
+        # on the top-down view, so it refuses. A lock is final, so no North is bought.
+        _summary, detail, fetched, _sf = self._run(
+            [self._lot(VERT_REFUSED_ID)], vert_lock=lambda res: True)
+        self.assertEqual(fetched, [["Vert"]])
+        self.assertEqual(detail[VERT_REFUSED_ID]["vert_first_lock"], "1")
+        self.assertNotEqual(detail[VERT_REFUSED_ID]["bucket"], "potential_update")
+        self.assertTrue(detail[VERT_REFUSED_ID]["holdout_reason"])
+
+    def test_vert_tower_first_leaves_a_rooftop_on_the_north_pass(self):
+        _summary, detail, fetched, _sf = self._run(
+            [ROOF_SITE], env_extra={"NEARMAP_VERT_TOWER_FIRST": "1"})
+        self.assertEqual(fetched, [["Vert"], ["North"]])
+        self.assertEqual(detail[ROOF_ID]["vert_first_lock"], "0")
+
+    def test_a_vert_tower_lock_buys_no_wide_scout_even_when_forced(self):
+        # FORCE_ROOF_SCOUT buys a wide Vert scout for any site type. After a Vert-only
+        # tower lock it must not.
+        _summary, detail, fetched, _sf = self._run(
+            [self._lot(VERT_TOWER_ID)], env_extra={"FORCE_ROOF_SCOUT": "1"})
+        self.assertEqual(fetched, [["Vert"]])
+        self.assertEqual(detail[VERT_TOWER_ID]["vert_first_lock"], "1")
+
+    def test_the_forced_scout_still_runs_after_a_north_first_pass(self):
+        # Control for the test above: with the kill switch off, the same site buys
+        # North first, so the forced scout runs after it.
+        _summary, _detail, fetched, _sf = self._run(
+            [self._lot(VERT_TOWER_ID)],
+            env_extra={"FORCE_ROOF_SCOUT": "1", "NEARMAP_VERT_TOWER_FIRST": "0"})
+        self.assertGreater(len(fetched), 2)
+
+    def test_force_roof_scout_never_overrides_naip_only(self):
+        # NAIP_ONLY means no Nearmap at all, so FORCE_ROOF_SCOUT must not buy under it.
+        _summary, detail, fetched, _sf = self._run(
+            [ROOF_SITE], env_extra={"NAIP_ONLY": "1", "FORCE_ROOF_SCOUT": "1"})
+        self.assertEqual(fetched, [])
+        self.assertNotEqual(detail[ROOF_ID]["bucket"], "potential_update")
+
+    def test_the_consistency_recheck_buys_no_scout_after_a_vert_tower_lock_even_when_forced(self):
+        # The re-check classifies saved chips. Forced, it used to buy the wide Vert scout
+        # again after a Vert-only lock. Now the scout reads cached tiles only, and this run
+        # has none, so the re-check agrees on the saved Vert view and buys nothing.
+        _summary, detail, fetched, _sf = self._run(
+            [self._lot(VERT_TOWER_ID)],
+            env_extra={"FORCE_ROOF_SCOUT": "1", "CONFIRM_CONSISTENCY": "1"})
+        self.assertEqual(fetched, [["Vert"]])
+        self.assertEqual(detail[VERT_TOWER_ID]["vert_first_lock"], "1")
+        self.assertEqual(detail[VERT_TOWER_ID]["consistency_check"], "agree")
+        self.assertEqual(detail[VERT_TOWER_ID]["bucket"], "potential_update",
+                         detail[VERT_TOWER_ID]["holdout_reason"])
 
 
 if __name__ == "__main__":

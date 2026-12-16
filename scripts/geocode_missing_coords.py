@@ -45,6 +45,7 @@ load_dotenv(ROOT / ".env")
 
 from enrichment.constants import EXCLUDED_STAGE_FILTER  # noqa: E402
 from enrichment.sf_ops import COLLECTION_LIMIT, query_all  # noqa: E402
+from enrichment.stage_guard import QUALIFIED_REFUSAL, qualified_keys, site_key  # noqa: E402
 from paths import data_root  # noqa: E402
 from salesforce.sf_client import SalesforceClient  # noqa: E402
 
@@ -236,8 +237,16 @@ def _apply(
         # Chunk into Salesforce's collection limit.
         for i in range(0, len(ids_to_write), COLLECTION_LIMIT):
             batch_ids = ids_to_write[i : i + COLLECTION_LIMIT]
+            refused = qualified_keys(client.sf, batch_ids)
             for sf_id in batch_ids:
                 lat, lng = coords[sf_id]  # type: ignore[misc]
+                if site_key(sf_id) in refused:
+                    failed += 1
+                    writer.writerow({
+                        "sf_id": sf_id, "lat": lat, "lng": lng,
+                        "outcome": "error", "error": QUALIFIED_REFUSAL,
+                    })
+                    continue
                 try:
                     client.sf.Site__c.update(
                         sf_id,

@@ -340,5 +340,83 @@ class StaggeredObliqueTests(unittest.TestCase):
         self.assertEqual(sorted(views), ["East", "North", "Vert"])
 
 
+class VertTowerLockTests(unittest.TestCase):
+    """classify_with_tiers takes a NAIP tower on the Vert view alone when the caller's lock accepts it."""
+
+    def _run(self, *, naip_type="tower", vert_reply, north_reply=None, lock=None):
+        from classifier import asset_classifier as ac
+
+        fetched: list[list[str]] = []
+        pack_calls: list[list[str]] = []
+
+        def fake_nearmap(lat, lon, chip_m=100, views=None, **_kw):
+            fetched.append(list(views or []))
+            return {v: Image.new("RGB", (64, 64)) for v in views}, "2026-05-01"
+
+        def fake_pass(_provider, _clients, views, *_a, **kw):
+            if kw.get("screen"):
+                return {"site_type": naip_type, "site_confidence": 0.9}
+            labels = [label for label, _img in views]
+            pack_calls.append(labels)
+            if labels == ["Vert"]:
+                return dict(vert_reply)
+            return dict(north_reply if north_reply is not None else vert_reply)
+
+        with patch.object(ac, "fetch_nearmap_views", side_effect=fake_nearmap), \
+                patch.object(ac, "_classify_pass", side_effect=fake_pass), \
+                patch.object(ac, "NEARMAP_API_KEY", "x"), \
+                patch.object(ac, "NEARMAP_STAGGER_OBLIQUES", True), \
+                patch.object(ac, "OBLIQUE_VIEWS", ["North", "East"]):
+            res, views, _d, tier, _v = ac.classify_with_tiers(
+                43.0, -89.0, Image.new("RGB", (64, 64)), "gemini", {}, "p", "high",
+                lambda nm: [(k, v) for k, v in nm.items()],
+                obliques_after_confirm=True,
+                vert_tower_lock=lock,
+            )
+        return res, sorted(views), tier, fetched, pack_calls
+
+    def test_a_tower_the_vert_view_locks_buys_no_oblique(self):
+        res, views, tier, fetched, pack_calls = self._run(
+            vert_reply={"site_type": "tower", "site_confidence": 0.95, "cell_equipment": True},
+            lock=lambda res: res.get("cell_equipment") is True,
+        )
+        self.assertEqual(fetched, [["Vert"]])  # North is never requested
+        self.assertEqual(pack_calls, [["Vert"]])  # one Gemini call, on Vert alone
+        self.assertEqual(views, ["Vert"])
+        self.assertEqual(tier, "vert_only")
+        self.assertIs(res["vert_first_lock"], True)
+
+    def test_a_vert_view_that_does_not_lock_buys_north_as_before(self):
+        res, views, tier, fetched, pack_calls = self._run(
+            vert_reply={"site_type": "tower", "site_confidence": 0.95, "cell_equipment": False},
+            north_reply={"site_type": "tower", "site_confidence": 0.95, "cell_equipment": True},
+            lock=lambda res: res.get("cell_equipment") is True,
+        )
+        self.assertEqual(fetched, [["Vert"], ["North"]])
+        self.assertEqual(pack_calls, [["Vert"], ["Vert", "North"]])
+        self.assertEqual(tier, "full")
+        self.assertNotIn("vert_first_lock", res)
+
+    def test_without_the_lock_the_first_pass_is_unchanged(self):
+        res, views, tier, fetched, pack_calls = self._run(
+            vert_reply={"site_type": "tower", "site_confidence": 0.95, "cell_equipment": True},
+            lock=None,
+        )
+        self.assertEqual(fetched, [["Vert"], ["North"]])
+        self.assertEqual(pack_calls, [["Vert", "North"]])  # no Vert-only call is made
+        self.assertEqual(tier, "full")
+        self.assertNotIn("vert_first_lock", res)
+
+    def test_a_rooftop_on_naip_never_takes_the_vert_path(self):
+        res, views, tier, fetched, pack_calls = self._run(
+            naip_type="rooftop",
+            vert_reply={"site_type": "tower", "site_confidence": 0.95, "cell_equipment": True},
+            lock=lambda res: True,
+        )
+        self.assertEqual(fetched, [["Vert"], ["North"]])
+        self.assertEqual(pack_calls, [["Vert", "North"]])
+        self.assertNotIn("vert_first_lock", res)
+
+
 if __name__ == "__main__":
     unittest.main()

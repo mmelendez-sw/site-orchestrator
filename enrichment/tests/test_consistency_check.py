@@ -65,12 +65,12 @@ class ConsistencyCheckTests(unittest.TestCase):
         self.assertEqual(pipeline._oblique_sides_seen({"nearmap_views": "Vert,North,East,South,West"}), 4)
         self.assertEqual(pipeline._oblique_sides_seen({}), 0)
 
-    def _classify_prepared(self, buckets, views):
+    def _classify_prepared(self, buckets, views, extra=None):
         calls = []
 
         def classify_fn(**kw):
             calls.append(kw)
-            return {"site_type": "tower", "nearmap_views": views[len(calls) - 1]}
+            return {"site_type": "tower", "nearmap_views": views[len(calls) - 1], **(extra or {})}
 
         prep = pipeline.PreparedSite(
             base={"Id": "a0Z1", "classify_lat": 40.0, "classify_lng": -74.0,
@@ -113,6 +113,27 @@ class ConsistencyCheckTests(unittest.TestCase):
     def test_no_chip_dir_skips(self):
         out, calls = self._run({}, kwargs=dict(self.kwargs, chip_dir=None))
         self.assertEqual((out, calls), ({"consistency_check": "skipped_no_chips"}, []))
+
+    def test_a_vert_tower_lock_held_by_a_check_buys_no_side(self):
+        # The Vert-only tower lock is final. Its held reason is in _MORE_SIDES_HOLDOUTS,
+        # so without the guard the re-check would buy North and classify again.
+        out, calls = self._classify_prepared(
+            [{"bucket": "other_or_else", "holdout_reason": "tower_needs_dual_model_cell"},
+             {"bucket": "potential_update", "holdout_reason": "", "update_site_type": "Monopole"}],
+            ["Vert", "Vert,North"],
+            extra={"vert_first_lock": "1"},
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(out["holdout_reason"], "tower_needs_dual_model_cell")
+
+    def test_the_same_hold_without_a_vert_lock_still_buys_a_side(self):
+        out, calls = self._classify_prepared(
+            [{"bucket": "other_or_else", "holdout_reason": "tower_needs_dual_model_cell"},
+             {"bucket": "potential_update", "holdout_reason": "", "update_site_type": "Monopole"}],
+            ["Vert", "Vert,North"],
+        )
+        self.assertEqual([c.get("min_oblique_sides", 0) for c in calls], [0, 1])
+        self.assertEqual(out["bucket"], "potential_update")
 
 
 class SecondPassAgreesTests(unittest.TestCase):

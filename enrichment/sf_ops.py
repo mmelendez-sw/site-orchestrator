@@ -14,6 +14,14 @@ from enrichment.constants import (
     EXCLUDED_STAGE_FILTER,
     SF_QUERY_FIELDS,
 )
+from enrichment.stage_guard import (
+    QUALIFIED_REFUSAL,
+    QualifiedSiteRefusedError,
+    is_refusal,
+    qualified_keys,
+    reject_qualified_stages,
+    site_key,
+)
 from envutil import env_csv, env_str
 from salesforce.field_map import OBJECT_NAME
 from salesforce.sf_client import SalesforceClient
@@ -192,6 +200,7 @@ def build_blank_site_type_query(
     in `stages`.
     """
     field_list = ", ".join(fields)
+    reject_qualified_stages(stages)
     classified_sql = "true" if llm_classified else "false"
     wanted_type = (site_type or "").strip()
     clauses: list[str] = []
@@ -446,11 +455,16 @@ def update_site(
     verbose: bool = False,
     headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Update one Site__c row. Raises on API failure; caller should catch per-row."""
+    """Update one Site__c row. Raises on API failure; caller should catch per-row.
+
+    Raises QualifiedSiteRefusedError, sending nothing, when the live site is Qualified (Converted).
+    """
     if not record_id:
         raise ValueError("Salesforce Id is required for update")
     if not payload:
         raise ValueError("Update payload is empty")
+    if qualified_keys(client.sf, [record_id]):
+        raise QualifiedSiteRefusedError()
     if verbose:
         logger.info("SF update %s payload=%s", record_id, payload)
     sobject = getattr(client.sf, OBJECT_NAME)
@@ -583,6 +597,7 @@ def _needs_error_fallback(
     return (
         not dry_run
         and bool(entry["Id"])
+        and not is_refusal(entry.get("error"))
         and (_wants_holdout(entry, error_holdout=error_holdout) or _flags_duplicate(entry))
     )
 
@@ -804,27 +819,37 @@ def update_sites_collection(
 ) -> list[str | None]:
     """PATCH up to 200 Site__c rows in one call. Per-row error text or None.
 
-    ``allOrNone=false``: each record succeeds or fails independently.
-    Raises only when the whole request fails (transport / auth).
+    ``allOrNone=false``: each record succeeds or fails independently. A Qualified
+    (Converted) row is not sent and gets QUALIFIED_REFUSAL. Raises only when the whole
+    request fails (transport / auth) or the Qualified lookup fails.
     """
     if not updates:
         return []
     if len(updates) > COLLECTION_LIMIT:
         raise ValueError(f"at most {COLLECTION_LIMIT} records per collection call")
-    body = {
-        "allOrNone": False,
-        "records": [
-            {"attributes": {"type": OBJECT_NAME}, "id": sf_id, **payload}
-            for sf_id, payload in updates
-        ],
-    }
-    kwargs = {"headers": headers} if headers else {}
-    response = client.sf.restful("composite/sobjects", method="PATCH", json=body, **kwargs)
-    if not isinstance(response, list) or len(response) != len(updates):
-        raise RuntimeError(f"unexpected sObject Collections reply: {response!r}")
+    refused = qualified_keys(client.sf, [sf_id for sf_id, _ in updates])
+    sent = [(sf_id, payload) for sf_id, payload in updates if site_key(sf_id) not in refused]
+    outcomes: list[str | None] = []
+    if sent:
+        body = {
+            "allOrNone": False,
+            "records": [
+                {"attributes": {"type": OBJECT_NAME}, "id": sf_id, **payload}
+                for sf_id, payload in sent
+            ],
+        }
+        kwargs = {"headers": headers} if headers else {}
+        response = client.sf.restful("composite/sobjects", method="PATCH", json=body, **kwargs)
+        if not isinstance(response, list) or len(response) != len(sent):
+            raise RuntimeError(f"unexpected sObject Collections reply: {response!r}")
+        outcomes = [
+            None if (item or {}).get("success") else _collection_errors(item or {})
+            for item in response
+        ]
+    sent_outcomes = iter(outcomes)
     return [
-        None if (item or {}).get("success") else _collection_errors(item or {})
-        for item in response
+        QUALIFIED_REFUSAL if site_key(sf_id) in refused else next(sent_outcomes)
+        for sf_id, _ in updates
     ]
 
 

@@ -117,6 +117,7 @@ from enrichment.sf_ops import (  # noqa: E402
     parse_owners,
     parse_site_type,
 )
+from enrichment.stage_guard import reject_qualified_stages  # noqa: E402
 from envutil import env_csv as _csv_env  # noqa: E402
 from envutil import env_flag  # noqa: E402
 from paths import ensure_data_layout, runs_dir  # noqa: E402
@@ -168,6 +169,10 @@ def main() -> int:  # noqa: C901
     if states:
         states = [s.upper() for s in states]
     stages = _csv_env("STAGES") or _csv_env("LEAD_STAGES")
+    try:
+        reject_qualified_stages(stages or [])
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     site_ids = _csv_env("IDS") or []
     rerun_sites_from = _csv_env("RERUN_SITES_FROM")
     if rerun_sites_from:

@@ -1156,6 +1156,11 @@ _FRESH_CLASSIFIED_FIELDS = (
     "supplemental_requests",
     "supplemental_billable",
     "supplemental_cache_hits",
+    "pre_dispute_site_type",
+    "pre_dispute_other_locked",
+    "dispute_sides_bought",
+    "dispute_gemini_relooks",
+    "vert_first_lock",
 )
 
 
@@ -1519,10 +1524,14 @@ def _classify_prepared(  # noqa: C901
     # the strict second pass (which only sees the sides the first pass
     # bought). Buy the next side, classify again, and re-check, until it
     # writes or all four sides are seen. CONSISTENCY_BUYS_SIDES=0 turns this off.
+    # A Vert-only tower lock is final: the tower is classified, so no side is bought
+    # for it, even when a holdout below would normally buy one.
+    vert_locked = str(classified.get("vert_first_lock") or "") == "1"
     seen = _oblique_sides_seen(classified)
     while (
         base.get("holdout_reason") in _MORE_SIDES_HOLDOUTS
         and not prep.rooftop_confirm
+        and not vert_locked
         and env_flag("CONSISTENCY_BUYS_SIDES", True)
         and seen < 4
     ):

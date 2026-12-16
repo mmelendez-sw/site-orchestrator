@@ -66,6 +66,7 @@ no inline default (the code decides what absence means); see the file.
 | `DETECTOR_MODEL_SIZE` | `medium` | enrichment/detector_route.py |
 | `DETECTOR_ROUTE` | off | enrichment/pipeline.py |
 | `DISPUTE_EXTRA_OBLIQUES` | on | enrichment/naip_classify.py |
+| `DISPUTE_OTHER_LOCK_STOP` | off | enrichment/naip_classify.py |
 | `DUPLICATE_FLAG_FIELD` | `Potential_Duplicate__c` | enrichment/sf_ops.py |
 | `FCC_SOURCE` | `comprehensive` | enrichment/mssql.py |
 | `FCC_ULS_MICRO_URL` | `https://data.fcc.gov/download/pub/uls/complete/l_micro.zip` | scripts/load_fcc_uls_microwave.py |
@@ -142,6 +143,7 @@ no inline default (the code decides what absence means); see the file.
 | `NEARMAP_TIERED` | on | classifier/asset_classifier.py, enrichment/naip_classify.py |
 | `NEARMAP_TILE_CACHE` | on | classifier/imagery.py |
 | `NEARMAP_TILE_WORKERS` | `4` | classifier/imagery.py |
+| `NEARMAP_VERT_TOWER_FIRST` | on | enrichment/naip_classify.py |
 | `NEARMAP_VERT_ZOOM` | `20` | classifier/imagery.py |
 | `NEARMAP_WIDE_SCOUT` | `vert` | enrichment/naip_classify.py |
 | `NOT_ATTEMPTED_SINCE` | unset | enrichment/sf_ops.py |

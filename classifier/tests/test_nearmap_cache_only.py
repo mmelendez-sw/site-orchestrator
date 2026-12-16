@@ -34,9 +34,10 @@ class CacheOnlyTests(unittest.TestCase):
         net.start()
         self.addCleanup(net.stop)
 
-    def _fill(self, date: str, view: str, *, skip_one: bool = False):
-        zoom = imagery.NEARMAP_VERT_ZOOM if view == "Vert" else imagery.NEARMAP_OBLIQUE_ZOOM
-        x0, x1, y0, y1 = imagery._tile_range(LAT, LON, imagery.NEARMAP_CHIP_M / 2.0, zoom)
+    def _fill(self, date: str, view: str, *, skip_one: bool = False, zoom: int | None = None,
+              chip_m: float | None = None):
+        zoom = zoom or (imagery.NEARMAP_VERT_ZOOM if view == "Vert" else imagery.NEARMAP_OBLIQUE_ZOOM)
+        x0, x1, y0, y1 = imagery._tile_range(LAT, LON, (chip_m or imagery.NEARMAP_CHIP_M) / 2.0, zoom)
         d = Path(self.tmp.name) / "cache" / "nearmap" / date / view / str(zoom)
         d.mkdir(parents=True, exist_ok=True)
         data = _tile_bytes()
@@ -63,6 +64,20 @@ class CacheOnlyTests(unittest.TestCase):
     def test_cache_only_tile_miss_returns_none(self):
         self.assertEqual(imagery._fetch_tile("North", 20, 1, 1, "2025-03-01", cache_only=True),
                          (None, False))
+
+    def test_a_scout_zoom_is_rebuilt_only_from_tiles_cached_at_that_zoom(self):
+        # The forced scout reads zoom 19 at 250 m. Tiles cached at the default zoom do not count.
+        self._fill("2025-03-01", "Vert", zoom=imagery.NEARMAP_SCOUT_ZOOM,
+                   chip_m=imagery.NEARMAP_FALLBACK_CHIP_M)
+        views, date = imagery.cached_nearmap_views(
+            LAT, LON, chip_m=imagery.NEARMAP_FALLBACK_CHIP_M,
+            views=["Vert"], zoom=imagery.NEARMAP_SCOUT_ZOOM)
+        self.assertEqual(sorted(views), ["Vert"])
+        self.assertEqual(date, "2025-03-01")
+        views, date = imagery.cached_nearmap_views(
+            LAT, LON, chip_m=imagery.NEARMAP_FALLBACK_CHIP_M, views=["Vert"])
+        self.assertEqual(views, {})
+        self.assertIsNone(date)
 
 
 if __name__ == "__main__":

@@ -384,6 +384,32 @@ def site_qualified(res: dict[str, Any], cell_agree: bool) -> bool:
     return True
 
 
+def other_locked(res: dict[str, Any]) -> bool:
+    """Is this call locked as empty ground by ``obliques_settled``? (``other`` only)
+
+    The legacy first pass stopped on that lock; the default first pass does not
+    ask it. The dispute loop then buys every side for ``other``, since the write
+    gate never accepts it. ``DISPUTE_OTHER_LOCK_STOP`` makes the dispute loop
+    honour the lock. Rooftop and tower keep the write gate as their stop.
+    """
+    from classifier import asset_classifier as ac
+
+    return str(res.get("site_type") or "").strip().lower() == "other" and ac.obliques_settled(res)
+
+
+def vert_only_tower_locks(res: dict[str, Any]) -> bool:
+    """Does the Vert view alone meet the write gate's tower bar? (``tower`` only)
+
+    The gate's Gemini tower rule: gear confirmed, site confidence at the Gemini solo
+    bar, gear confidence at the tower-lock bar (both env-tunable), and not boxed on a
+    street photo. ``classify_with_tiers`` takes this as its ``vert_tower_lock`` unless
+    NEARMAP_VERT_TOWER_FIRST=0. A lock is final: no Nearmap buy follows it.
+    """
+    from enrichment import bucketing as bk
+
+    return bk._tower_gemini_high_conf_ok(res)
+
+
 def classification_reached(
     res: dict[str, Any],
     cell_agree: bool,
@@ -733,6 +759,8 @@ def _classify_site_imagery(  # noqa: C901
 
     nearmap_views: dict = {}
     nearmap_date = None
+    # The Vert view alone locked a tower (see vert_only_tower_locks); set at the classify call.
+    vert_first_pending = False
     if reuse_saved and saved_pack is not None:
         nearmap_views = dict(saved_pack.get("nearmap_views") or {})
     elif not skip_nearmap_fetch and not ac.NEARMAP_TIERED:
@@ -896,7 +924,15 @@ def _classify_site_imagery(  # noqa: C901
             osm_tower=osm_tower,
             nearmap_required=min_oblique_sides > 0,
             obliques_after_confirm=post_confirm,
+            # Tower-first runs on the first pass of a gate-driven call only. A retry
+            # (min_oblique_sides) buys its side as before.
+            vert_tower_lock=(
+                vert_only_tower_locks
+                if post_confirm and not min_oblique_sides and env_flag("NEARMAP_VERT_TOWER_FIRST", True)
+                else None
+            ),
         )
+        vert_first_pending = bool(res.get("vert_first_lock"))
         primary_model = primary_provider
     else:
         if verbose:
@@ -934,9 +970,10 @@ def _classify_site_imagery(  # noqa: C901
     second_nearmap = ""
     from enrichment.bucketing import rooftop_presence_confirmed
 
+    # A Vert-only tower lock buys no further pack, not even one at another point.
     if not (
         presence_only and rooftop_presence_confirmed(res)
-    ) and should_spend_second_nearmap(
+    ) and not vert_first_pending and should_spend_second_nearmap(
         unused_point=unused_point,
         skip_paid_imagery=skip_nearmap_fetch,
         has_nearmap_key=bool(ac.NEARMAP_API_KEY),
@@ -1063,9 +1100,12 @@ def _classify_site_imagery(  # noqa: C901
     # Arenas and other large roofs: the pin chip can miss parapet gear.
     # FORCE_ROOF_SCOUT=1 still buys the wide Vert scout and a re-center
     # pack when that scout finds a host, even if the pin pack said "other"
-    # or locked an HVAC-only box.
+    # or locked an HVAC-only box. It never overrides NAIP_ONLY. Where a skip
+    # flag holds (saved chips, the consistency re-check), the scout and the
+    # re-center read cached tiles only, so they never buy.
     force_roof_scout = (
         env_flag("FORCE_ROOF_SCOUT")
+        and not skip_paid_imagery
         and not presence_only
         and not no_nearmap_coverage
         and str(res.get("site_type") or "").strip().lower()
@@ -1122,6 +1162,7 @@ def _classify_site_imagery(  # noqa: C901
         and (not skip_nearmap_fetch or force_roof_scout)
         and ac.NEARMAP_API_KEY
         and not no_nearmap_coverage
+        and not vert_first_pending
     ):
         try:
             if verbose:
@@ -1129,14 +1170,24 @@ def _classify_site_imagery(  # noqa: C901
                     f"Nearmap wide {'Vert scout z' + str(imagery.NEARMAP_SCOUT_ZOOM) if vert_scout else 'AOI'}"
                     f" ({imagery.NEARMAP_FALLBACK_CHIP_M}m)"
                 )
-            wide_views, wide_date = imagery.fetch_nearmap_views(
-                lat,
-                lon,
-                imagery.NEARMAP_FALLBACK_CHIP_M,
-                views=["Vert"] if vert_scout else None,
-                zoom=imagery.NEARMAP_SCOUT_ZOOM if vert_scout else None,
-                purpose="wide",
-            )
+            if skip_nearmap_fetch:
+                # Saved chips: the scout may read only tiles already on disk, never buy.
+                wide_views, wide_date = imagery.cached_nearmap_views(
+                    lat,
+                    lon,
+                    chip_m=imagery.NEARMAP_FALLBACK_CHIP_M,
+                    views=["Vert"] if vert_scout else None,
+                    zoom=imagery.NEARMAP_SCOUT_ZOOM if vert_scout else None,
+                )
+            else:
+                wide_views, wide_date = imagery.fetch_nearmap_views(
+                    lat,
+                    lon,
+                    imagery.NEARMAP_FALLBACK_CHIP_M,
+                    views=["Vert"] if vert_scout else None,
+                    zoom=imagery.NEARMAP_SCOUT_ZOOM if vert_scout else None,
+                    purpose="wide",
+                )
         except Exception as exc:  # noqa: BLE001
             wide_views, wide_date = {}, None
             if verbose:
@@ -1303,9 +1354,13 @@ def _classify_site_imagery(  # noqa: C901
                         f"re-center Nearmap ({cand_offset:.0f}m from pin)"
                     )
                 try:
-                    recenter_views, recenter_date = imagery.fetch_nearmap_views(
-                        cand_lat, cand_lon, purpose="recenter"
-                    )
+                    if skip_nearmap_fetch:
+                        # Saved chips: cached tiles only, as for the scout.
+                        recenter_views, recenter_date = imagery.cached_nearmap_views(cand_lat, cand_lon)
+                    else:
+                        recenter_views, recenter_date = imagery.fetch_nearmap_views(
+                            cand_lat, cand_lon, purpose="recenter"
+                        )
                 except Exception as exc:  # noqa: BLE001
                     recenter_views, recenter_date = {}, None
                     if verbose:
@@ -1389,6 +1444,11 @@ def _classify_site_imagery(  # noqa: C901
                 f"escalated ({escalation_reason_str}) → {res.get('site_type')}"
             )
 
+    # Dispute-loop telemetry, recorded on every path (blank on presence-only,
+    # which never runs the dispute loop).
+    pre_dispute_site_type = ""
+    pre_dispute_other_locked = ""
+    bought = relooks = 0
     if presence_only:
         res["cell_models_agree"] = False
     else:
@@ -1465,8 +1525,13 @@ def _classify_site_imagery(  # noqa: C901
             # strict second pass with one more side than it had.
             seen = sum(1 for v in ALL_OBLIQUE_DIRECTIONS if v in nearmap_views)
             reached = classification_reached(gate_view(res, dual_model), cell_agree, write_gate_accepts)
+            if env_flag("DISPUTE_OTHER_LOCK_STOP", False) and other_locked(res):
+                reached = True  # the empty-lot lock (other_locked): buy no further side
             return not reached or seen < min_oblique_sides
 
+        pre_dispute_site_type = str(res.get("site_type") or "")
+        pre_dispute_other_locked = "1" if other_locked(res) else "0"
+        # A Vert-only tower lock has no obliques, so it never reaches this block.
         if (
             needs_another_side()
             and ac.escalation_judges(res)
@@ -1474,7 +1539,6 @@ def _classify_site_imagery(  # noqa: C901
             and env_flag("DISPUTE_EXTRA_OBLIQUES", True)
             and any(v in nearmap_views for v in ALL_OBLIQUE_DIRECTIONS)
         ):
-            bought = 0
             for stage in dispute_oblique_stages(nearmap_views, imagery.OBLIQUE_VIEWS):
                 if not needs_another_side():
                     break
@@ -1496,6 +1560,7 @@ def _classify_site_imagery(  # noqa: C901
                 if res.get("gemini_pre_escalation_cell") is not True:
                     # No gear claim yet: Gemini looks again with the new side.
                     views = build_views(nearmap_views)
+                    relooks += 1
                     again = ac._classify_pass(primary_provider, clients, views, prompt, input_conf)
                     again = ac.gate_weak_stealth_tower_claim(ac.gate_weak_rooftop_cell_claim(again))
                     again["nearmap_tier"] = nearmap_tier
@@ -1595,6 +1660,11 @@ def _classify_site_imagery(  # noqa: C901
         "lat": lat,
         "lon": lon,
         "classify_coord_source": classify_coord_source,
+        "pre_dispute_site_type": pre_dispute_site_type,
+        "pre_dispute_other_locked": pre_dispute_other_locked,
+        "dispute_sides_bought": str(bought),
+        "dispute_gemini_relooks": str(relooks),
+        "vert_first_lock": "1" if vert_first_pending else "0",
         "site_type": res.get("site_type"),
         "tower_subtype": res.get("tower_subtype"),
         "site_confidence": res.get("site_confidence"),
