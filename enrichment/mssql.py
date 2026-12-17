@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
+import shutil
 import struct
+import subprocess
+import sys
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -213,11 +218,6 @@ def build_odbc_connection_string(
 
 def _token_via_az_cmd() -> str | None:
     """Windows: azure-identity cannot spawn az.cmd; call it through cmd.exe."""
-    import json
-    import shutil
-    import subprocess
-    import sys
-
     if sys.platform != "win32":
         return None
     az = shutil.which("az") or shutil.which("az.cmd")
@@ -276,8 +276,6 @@ def _parse_az_token_payload(
         if text.isdigit():
             expires_at = float(text)
         else:
-            from datetime import datetime
-
             try:
                 expires_at = datetime.strptime(
                     text.split(".")[0], "%Y-%m-%d %H:%M:%S"
@@ -432,21 +430,22 @@ def _connect_mssql_once(connection_string: str | None = None):
     if not use_token:
         return pyodbc.connect(conn_str, timeout=30)
     try:
-        return pyodbc.connect(
-            conn_str,
-            timeout=30,
-            attrs_before={SQL_COPT_SS_ACCESS_TOKEN: _access_token_struct()},
-        )
+        return _connect_with_token(pyodbc, conn_str)
     except Exception as exc:
         if not _is_expired_sql_login(exc):
             raise
         logger.warning("Azure SQL token expired; refreshing and retrying once")
         _invalidate_sql_token()
-        return pyodbc.connect(
-            conn_str,
-            timeout=30,
-            attrs_before={SQL_COPT_SS_ACCESS_TOKEN: _access_token_struct()},
-        )
+        return _connect_with_token(pyodbc, conn_str)
+
+
+def _connect_with_token(pyodbc, conn_str: str):
+    """Open a connection that presents an Entra access token (fresh or cached)."""
+    return pyodbc.connect(
+        conn_str,
+        timeout=30,
+        attrs_before={SQL_COPT_SS_ACCESS_TOKEN: _access_token_struct()},
+    )
 
 
 def fcc_coordinates(row: dict[str, Any]) -> tuple[float, float] | None:
@@ -936,6 +935,14 @@ def _grouped_rows(cursor, sql: str) -> dict[str, list[dict[str, Any]]]:
     return grouped
 
 
+def _enable_fast_executemany(cursor) -> None:
+    """Batch the INSERT when the driver offers it; drivers without the switch insert row by row."""
+    try:
+        cursor.fast_executemany = True
+    except AttributeError:
+        pass
+
+
 def _bulk_chunk(cursor, queries: Sequence[ProximityQuery], max_m: float):
     cursor.execute(
         f"IF OBJECT_ID('tempdb..{_BULK_POINTS}') IS NOT NULL DROP TABLE {_BULK_POINTS}; "
@@ -943,10 +950,7 @@ def _bulk_chunk(cursor, queries: Sequence[ProximityQuery], max_m: float):
         "min_lat float NOT NULL, max_lat float NOT NULL, "
         "min_lng float NOT NULL, max_lng float NOT NULL)"
     )
-    try:
-        cursor.fast_executemany = True
-    except AttributeError:
-        pass
+    _enable_fast_executemany(cursor)
     cursor.executemany(
         f"INSERT INTO {_BULK_POINTS} (query_key, min_lat, max_lat, min_lng, max_lng) "
         "VALUES (?, ?, ?, ?, ?)",
@@ -1034,10 +1038,7 @@ def registry_density_bulk(
             "lat float NOT NULL, lng float NOT NULL, min_lat float NOT NULL, "
             "max_lat float NOT NULL, min_lng float NOT NULL, max_lng float NOT NULL)"
         )
-        try:
-            cursor.fast_executemany = True
-        except AttributeError:
-            pass
+        _enable_fast_executemany(cursor)
         cursor.executemany(
             f"INSERT INTO {_DENSITY_POINTS} VALUES (?, ?, ?, ?, ?, ?, ?)",
             [

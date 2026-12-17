@@ -60,13 +60,14 @@ def auto_skip_classify_reason(
     pin_dist = _hit_pin_distance_m(hit)
     n = hit.candidate_count
     crowded = n is not None and n > 1
+    unique = f"unique DB hit ≤{float(confident_m):g} m"
     if pin_dist <= float(on_structure_m) and (allow_on_structure_cluster or not crowded):
         return f"DB hit on-structure ≤{float(on_structure_m):g} m"
-    if n is None or n <= 1:
-        return f"unique DB hit ≤{float(confident_m):g} m"
+    if not crowded:
+        return unique
     gap = hit.runner_up_gap_m
     if gap is not None and float(gap) >= float(ambiguity_gap_m):
-        return f"unique DB hit ≤{float(confident_m):g} m"
+        return unique
     return None
 
 

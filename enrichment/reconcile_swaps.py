@@ -31,7 +31,6 @@ Verified (stage kept). ConnectX audit stock is still preferred.
 
 from __future__ import annotations
 
-import csv
 import os
 import sys
 from collections.abc import Iterable, Sequence
@@ -53,6 +52,7 @@ from enrichment.connectx_audit import (  # noqa: E402
     iter_audit_rows,
     site_acq_owner_id,
 )
+from enrichment.outputs import read_csv_rows, write_csv_rows  # noqa: E402
 from enrichment.reconcile_pull import PULL_LEDGER_CSV, read_pull_ledger  # noqa: E402
 from enrichment.stage_guard import QUALIFIED_REFUSAL, qualified_keys, site_key  # noqa: E402
 
@@ -186,11 +186,8 @@ def _round_robin(losses: Sequence[Loss]) -> list[Loss]:
     return out
 
 
-def read_ledger(path: Path) -> list[dict[str, str]]:
-    if not path.is_file():
-        return []
-    with path.open(newline="", encoding="utf-8-sig") as handle:
-        return list(csv.DictReader(handle))
+# Same CSV dialect and BOM handling as the pull ledger; lanes imports this name.
+read_ledger = read_csv_rows
 
 
 def plan_swaps(
@@ -215,8 +212,9 @@ def plan_swaps(
     open_losses = [sw for sw in losses if sw.lost_id not in used_losses]
     owed_ids = {sw.lost_id[:15] for sw in open_losses}
     plan: list[dict[str, str]] = []
+    planned = 0
     for loss in _round_robin(open_losses):
-        if limit is not None and sum(r["status"] == "planned" for r in plan) >= limit:
+        if limit is not None and planned >= limit:
             break
         pick = next((s for s in available if s.site_id[:15] == loss.lost_id[:15]), None)
         match = "own_site"
@@ -231,6 +229,7 @@ def plan_swaps(
             continue
         available.remove(pick)
         plan.append(_plan_row(loss, pick, match))
+        planned += 1
     return plan
 
 
@@ -402,16 +401,6 @@ def apply_plan(sf, plan: list[dict[str, str]], *, today: date) -> None:
                 )
 
 
-def _write(path: Path, rows: Iterable[dict], *, append: bool = False) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fresh = not append or not path.is_file()
-    with path.open("w" if fresh else "a", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(LEDGER_COLUMNS), extrasaction="ignore")
-        if fresh:
-            writer.writeheader()
-        writer.writerows(rows)
-
-
 def main() -> int:
     load_dotenv(ROOT / ".env")
     from paths import runs_dir
@@ -470,14 +459,19 @@ def main() -> int:
         )
     if apply and planned:
         apply_plan(sf, plan, today=date.today())
-        _write(ledger_path, [r for r in plan if r["status"] in {"applied", "failed"}], append=True)
+        write_csv_rows(
+            ledger_path,
+            [r for r in plan if r["status"] in {"applied", "failed"}],
+            LEDGER_COLUMNS,
+            append=True,
+        )
         failed = sum(1 for r in plan if r["status"] == "failed")
         print(f"applied {len(planned) - failed}, failed {failed} → {ledger_path}", flush=True)
     elif not apply:
         print("dry run — set SWAP_APPLY=1 to write", flush=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     plan_path = swaps_dir() / f"{stamp}_swap_plan.csv"
-    _write(plan_path, plan)
+    write_csv_rows(plan_path, plan, LEDGER_COLUMNS)
     print(f"plan → {plan_path}", flush=True)
     return 1 if any(r["status"] == "failed" for r in plan) else 0
 

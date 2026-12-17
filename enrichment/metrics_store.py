@@ -15,6 +15,7 @@ sites. ``record_run`` then reconciles the whole run at the end.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -251,8 +252,6 @@ def upsert_snapshot(cursor, snap: dict[str, Any]) -> int:
 
 def _with_connection(action: Callable[[Any], Any], *, ensure: bool = True, attempts: int = 3):
     """Run ``action`` in one transaction; retry deadlocks / DDL races."""
-    import time as _time
-
     from enrichment.mssql import connect_mssql
 
     global _ddl_done
@@ -275,7 +274,7 @@ def _with_connection(action: Callable[[Any], Any], *, ensure: bool = True, attem
             if attempt >= attempts or not any(code in str(exc) for code in _RETRYABLE_SQL):
                 raise
             logger.warning("metrics SQL %s; retry %s/%s", str(exc)[:80], attempt, attempts - 1)
-            _time.sleep(2.0 * attempt)
+            time.sleep(2.0 * attempt)
         finally:
             conn.close()
     raise RuntimeError("unreachable")

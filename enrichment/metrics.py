@@ -14,12 +14,13 @@ cumulative KPIs.
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,9 +28,11 @@ from typing import Any
 
 from enrichment.coerce import is_true, lower_text, text_or_none, to_float
 from enrichment.constants import (
+    APPLY_LOG_CSV,
     BUCKET_AUDIT_UNQUALIFY,
     BUCKET_POTENTIAL_UPDATE,
     BUCKET_ROOFTOP,
+    DETAIL_CSV,
     NEARMAP_EMPTY_LOCK_CONF,
 )
 from paths import metrics_dir
@@ -37,6 +40,13 @@ from paths import metrics_dir
 RUNS_JSONL = "runs.jsonl"
 SITES_JSONL = "sites.jsonl"
 KPIS_JSON = "kpis.json"
+NEARMAP_USAGE_JSONL = "nearmap_usage.jsonl"
+NEARMAP_PURCHASES_JSONL = "nearmap_purchases.jsonl"
+# Usage rows written by code that also logs every purchase to the purchases
+# ledger carry this flag; the shared budget counts only UNflagged usage rows
+# (legacy / old-version lanes) on top of the purchases ledger, so no byte is
+# counted twice and lanes still on old code keep being counted.
+USAGE_IN_PURCHASES_KEY = "in_purchases_ledger"
 
 EMPTY_SCREEN = frozenset({"other", "unclear"})
 
@@ -188,6 +198,18 @@ def _queue_limit() -> int | None:
 def _int_or_zero(value: Any) -> int:
     number = to_float(value)
     return 0 if number is None else int(number)
+
+
+def ledger_bytes(value: Any) -> int:
+    """One ledger ``bytes`` field, clamped at zero; unreadable values count as 0.
+
+    The shared Nearmap budget uses this so that a negative or junk row cannot
+    lower the month's spend. ``_int_or_zero`` keeps negatives for the KPIs.
+    """
+    try:
+        return max(0, int(float(value)))
+    except (TypeError, ValueError):
+        return 0
 
 
 def site_record(row: dict[str, Any], *, run_id: str) -> dict[str, Any]:
@@ -560,23 +582,21 @@ def drop_runs_from_ledger(
     }
 
 
-NEARMAP_USAGE_JSONL = "nearmap_usage.jsonl"
-
-
-NEARMAP_PURCHASES_JSONL = "nearmap_purchases.jsonl"
-# Usage rows written by code that also logs every purchase to the purchases
-# ledger carry this flag; the shared budget counts only UNflagged usage rows
-# (legacy / old-version lanes) on top of the purchases ledger, so no byte is
-# counted twice and lanes still on old code keep being counted.
-USAGE_IN_PURCHASES_KEY = "in_purchases_ledger"
-
-
 def _utc_stamp(now: datetime | None = None) -> str:
     return (now or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _month_of(rec: dict[str, Any]) -> str:
     return str(rec.get("at") or "")[:7]
+
+
+def _month_bytes(rows: Iterable[dict[str, Any]], month: str) -> int:
+    """Sum of ``bytes`` over the rows booked in ``month``.
+
+    Uses ``_int_or_zero``, so a negative row lowers the total. The budget path
+    clamps instead (``ledger_bytes``).
+    """
+    return sum(_int_or_zero(rec.get("bytes")) for rec in rows if _month_of(rec) == month)
 
 
 def record_nearmap_usage(run_id: str, row: dict[str, Any]) -> None:
@@ -627,6 +647,23 @@ _APPEND_LOCK = threading.Lock()   # threads of this process; the file lock cover
 _FILE_LOCK_TIMEOUT_S = 30.0
 
 
+def _retry_lock(deadline: float, rewind: Callable[[], None], try_lock: Callable[[], None]) -> None:
+    """Call ``try_lock`` until it succeeds or ``deadline`` passes.
+
+    ``rewind`` runs before every attempt but outside the retry: a seek failure
+    is a real error and must raise at once, not look like a busy lock.
+    """
+    while True:
+        rewind()
+        try:
+            try_lock()
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
 @contextmanager
 def _interprocess_lock(lock_path: Path, timeout_s: float = _FILE_LOCK_TIMEOUT_S):
     """Exclusive lock on a sidecar file (msvcrt on Windows, flock elsewhere).
@@ -641,35 +678,33 @@ def _interprocess_lock(lock_path: Path, timeout_s: float = _FILE_LOCK_TIMEOUT_S)
         if os.name == "nt":
             import msvcrt
 
-            while True:
+            def rewind() -> None:
+                # msvcrt locks from the current file position, so start at byte 0.
                 os.lseek(fd, 0, os.SEEK_SET)
-                try:
-                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise
-                    time.sleep(0.01)
-            try:
-                yield
-            finally:
-                os.lseek(fd, 0, os.SEEK_SET)
+
+            def try_lock() -> None:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+
+            def unlock() -> None:
+                rewind()
                 msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
         else:
             import fcntl
 
-            while True:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise
-                    time.sleep(0.01)
-            try:
-                yield
-            finally:
+            def rewind() -> None:
+                return None
+
+            def try_lock() -> None:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def unlock() -> None:
                 fcntl.flock(fd, fcntl.LOCK_UN)
+
+        _retry_lock(deadline, rewind, try_lock)
+        try:
+            yield
+        finally:
+            unlock()
     finally:
         os.close(fd)
 
@@ -783,11 +818,7 @@ def month_to_date_nearmap_purchase_bytes(
 ) -> int:
     """Billed Nearmap bytes this month (UTC) from the per-purchase ledger."""
     month = (now or datetime.now(UTC)).strftime("%Y-%m")
-    return sum(
-        _int_or_zero(rec.get("bytes"))
-        for rec in read_nearmap_purchases(root=root)
-        if _month_of(rec) == month
-    )
+    return _month_bytes(read_nearmap_purchases(root=root), month)
 
 
 def legacy_month_to_date_nearmap_bytes(
@@ -795,11 +826,8 @@ def legacy_month_to_date_nearmap_bytes(
 ) -> int:
     """This month's usage-ledger bytes the purchases ledger does not cover."""
     month = (now or datetime.now(UTC)).strftime("%Y-%m")
-    return sum(
-        _int_or_zero(rec.get("bytes"))
-        for rec in _read_jsonl((root or metrics_dir()) / NEARMAP_USAGE_JSONL)
-        if _month_of(rec) == month and is_legacy_usage_row(rec)
-    )
+    usage = _read_jsonl((root or metrics_dir()) / NEARMAP_USAGE_JSONL)
+    return _month_bytes((rec for rec in usage if is_legacy_usage_row(rec)), month)
 
 
 def shared_month_to_date_nearmap_bytes(
@@ -820,8 +848,6 @@ _LIVE_STATUSES = frozenset(
 def _read_csv(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
-    import csv
-
     with path.open(newline="", encoding="utf-8-sig") as handle:
         return list(csv.DictReader(handle))
 
@@ -837,8 +863,6 @@ def _run_is_live(header: dict[str, Any], detail: list[dict[str, Any]]) -> bool:
 
 def stamp_statuses_from_apply_log(run_dir: Path, detail: list[dict[str, Any]]) -> None:
     """Fill missing/pending sf_update_status from the run's apply log (old runs)."""
-    from enrichment.constants import APPLY_LOG_CSV
-
     log = {
         str(row.get("Id") or "").strip(): row
         for row in _read_csv(run_dir / APPLY_LOG_CSV)
@@ -875,8 +899,6 @@ def rebuild_site_ledger(
     ``enrichment_detail.csv`` is gone keep their existing ledger rows.
     Returns (site records in run order, per-run counts).
     """
-    from enrichment.constants import DETAIL_CSV
-
     root = root or metrics_dir()
     headers: dict[str, dict[str, Any]] = {}
     for rec in _read_jsonl(root / RUNS_JSONL):
@@ -944,7 +966,8 @@ def record_run(
         prior_sites = _read_jsonl(root / SITES_JSONL)
         _append_jsonl(root / SITES_JSONL, snap["site_records"])
         snap["kpis"] = _write_kpis(root, prior_sites + snap["site_records"])
-    if live if write_sql is None else write_sql:
+    use_sql = live if write_sql is None else write_sql
+    if use_sql:
         from enrichment.metrics_store import try_write_snapshot
 
         try_write_snapshot(snap)

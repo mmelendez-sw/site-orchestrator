@@ -344,11 +344,7 @@ def query_sites_by_ids(
             key = str(row.get("Id") or "").strip()
             if key:
                 by_id[key] = row
-    ordered: list[dict[str, Any]] = []
-    for sid in clean:
-        if sid in by_id:
-            ordered.append(by_id[sid])
-    return ordered
+    return [by_id[sid] for sid in clean if sid in by_id]
 
 
 def parse_sf_lat_lng(row: dict[str, Any]) -> tuple[float, float] | None:
@@ -745,6 +741,11 @@ def status_from_entry(entry: dict[str, Any]) -> str:
     return "dequeued"
 
 
+def _result_label(dry_run: bool, written: str) -> str:
+    """Line prefix: what a dry run would have written, else what was written."""
+    return "SF dry-run (not written)" if dry_run else written
+
+
 def _format_apply_result(
     payload: dict[str, Any],
     *,
@@ -752,33 +753,32 @@ def _format_apply_result(
     status: str = "",
 ) -> str:
     """Human-readable apply line: enrichment details, or holdout dequeue."""
-    dry_prefix = "SF dry-run"
     dup_field = duplicate_flag_field()
     dup = " + Potential_Duplicate=true" if dup_field and payload.get(dup_field) is True else ""
     if status == "updated_holdout_after_error" or (
         dup and payload.get("LLM_Holdout__c") is True
     ):
-        label = f"{dry_prefix} (not written)" if dry_run else "SF holdout"
+        label = _result_label(dry_run, "SF holdout")
         return f"{label} | apply error fallback | dequeued (LLM_Classified=false, LLM_Holdout=true){dup}"
     if _is_duplicate_flag_only(payload):
-        label = f"{dry_prefix} (not written)" if dry_run else "SF written"
+        label = _result_label(dry_run, "SF written")
         return f"{label} | duplicate rule hit | Potential_Duplicate=true (queue flags unchanged)"
     if is_attempt_only_payload(payload):
         afield = attempted_field()
         attempt = payload.get(afield, "—") if afield else "—"
-        label = f"{dry_prefix} (not written)" if dry_run else "SF attempt"
+        label = _result_label(dry_run, "SF attempt")
         return f"{label} | attempt date only (queue flags unchanged) | attempted={attempt}"
     if payload.get("Stage__c") == "Unqualified":
-        label = f"{dry_prefix} (not written)" if dry_run else "SF written"
+        label = _result_label(dry_run, "SF written")
         return (
             f"{label} | Unqualified ({payload.get('Unqualified_Reason__c') or '—'}) | "
             f"owner={payload.get('OwnerId') or 'unchanged'}"
         )
     if not is_enrichment_payload(payload):
         if payload.get("LLM_Classified__c") and payload.get("LLM_Holdout__c") is not True:
-            label = f"{dry_prefix} (not written)" if dry_run else "SF written"
+            label = _result_label(dry_run, "SF written")
             return f"{label} | LLM_Classified=true (no site type)"
-        label = f"{dry_prefix} (not written)" if dry_run else "SF holdout"
+        label = _result_label(dry_run, "SF holdout")
         return f"{label} | dequeued (LLM_Classified=false, LLM_Holdout=true, no site fields written)"
 
     site_type = payload.get("Site_Type__c") or "—"
@@ -792,7 +792,7 @@ def _format_apply_result(
     attempt = payload.get(afield, "—") if afield else "—"
     cls_str = f" | LLM_Classified={str(classified).lower()}" if classified is not None else ""
     hld_str = f" | LLM_Holdout={str(holdout).lower()}" if holdout is not None else ""
-    label = f"{dry_prefix} (not written)" if dry_run else "SF written"
+    label = _result_label(dry_run, "SF written")
     return f"{label}{cls_str}{hld_str} | verified={verified} | type={site_type} | {coords} | attempted={attempt}"
 
 

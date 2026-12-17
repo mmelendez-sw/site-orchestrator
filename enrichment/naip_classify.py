@@ -427,6 +427,34 @@ def classification_reached(
     return bool(write_gate_accepts(res))
 
 
+def _locate_asset_box(
+    box: Any,
+    box_view: Any,
+    *,
+    lat: float,
+    lon: float,
+    naip_geo: dict | None,
+    nearmap_aoi_m: float | None,
+) -> tuple[float | None, float | None, float | None, str | None]:
+    """Geocode a model box to (asset_lat, asset_lon, offset_m, coord_source).
+
+    All None when there is no box or the box does not locate on its view.
+    """
+    from classifier import imagery
+
+    located = None
+    if box:
+        located = imagery.locate_asset_box_latlon(
+            lat=lat,
+            lon=lon,
+            box=box,
+            box_view=box_view,
+            naip_geo=naip_geo,
+            nearmap_aoi_m=nearmap_aoi_m,
+        )
+    return located or (None, None, None, None)
+
+
 def write_gate_view(
     call: dict[str, Any],
     *,
@@ -448,22 +476,15 @@ def write_gate_view(
     ``dual_model`` when it is unset). This mirrors them on a copy, so the stop
     test judges what the write will judge. Pure geometry: no network, no SQL.
     """
-    from classifier import imagery
-
     box = call.get("asset_box_2d")
-    asset_lat = asset_lon = asset_offset_m = None
-    asset_coord_source = None
-    if box:
-        located = imagery.locate_asset_box_latlon(
-            lat=lat,
-            lon=lon,
-            box=box,
-            box_view=call.get("asset_view"),
-            naip_geo=naip_geo,
-            nearmap_aoi_m=nearmap_aoi_m,
-        )
-        if located:
-            asset_lat, asset_lon, asset_offset_m, asset_coord_source = located
+    asset_lat, asset_lon, asset_offset_m, asset_coord_source = _locate_asset_box(
+        box,
+        call.get("asset_view"),
+        lat=lat,
+        lon=lon,
+        naip_geo=naip_geo,
+        nearmap_aoi_m=nearmap_aoi_m,
+    )
     return dict(
         call,
         nearmap_views=",".join(nearmap_views),
@@ -476,6 +497,18 @@ def write_gate_view(
         asset_coord_source=asset_coord_source or "",
         asset_offset_m=round(asset_offset_m, 1) if asset_offset_m is not None else None,
     )
+
+
+def _snapshot_gemini_call(res: dict[str, Any]) -> None:
+    """Keep Gemini's own cell call on ``res`` before Claude or a later side can overwrite it.
+
+    The soft-keep and claimed-site paths in classifier.asset_classifier read these
+    fields back after Claude has rewritten the live cell fields.
+    """
+    res["gemini_pre_escalation_cell"] = res.get("cell_equipment")
+    res["gemini_pre_escalation_cell_conf"] = res.get("cell_equipment_confidence")
+    res["gemini_pre_escalation_evidence"] = res.get("cell_equipment_evidence")
+    res["gemini_pre_escalation_gear"] = res.get("cell_gear_kind")
 
 
 def _classify_site_imagery(  # noqa: C901
@@ -536,6 +569,7 @@ def _classify_site_imagery(  # noqa: C901
     from classifier import imagery
     from classifier.views import has_obliques, nearmap_tier_for
     from enrichment import progress
+    from enrichment.bucketing import rooftop_presence_confirmed
 
     _refresh_classifier_flags(ac)
     ac.QUIET = True
@@ -812,17 +846,7 @@ def _classify_site_imagery(  # noqa: C901
         views = build_views(nearmap_views)
         if verbose:
             progress.step("classify saved chips (no Nearmap fetch)")
-        res, primary_model, escalation_model, escalation_reason_str = (
-            ac.classify_with_routing(
-                primary_provider,
-                clients,
-                views,
-                prompt,
-                input_conf,
-                escalate=False,
-                screen=False,
-            )
-        )
+        res = ac._classify_pass(primary_provider, clients, views, prompt, input_conf, screen=False)
         nearmap_tier = nearmap_tier_for(nearmap_views)
         classification_stage = "chip_reuse"
     elif skip_paid_imagery:
@@ -836,21 +860,9 @@ def _classify_site_imagery(  # noqa: C901
         views = build_views({})
         if verbose:
             progress.step("Gemini classify (NAIP)")
-        res, primary_model, escalation_model, escalation_reason_str = (
-            ac.classify_with_routing(
-                primary_provider,
-                clients,
-                views,
-                prompt,
-                input_conf,
-                escalate=False,
-                screen=True,
-            )
-        )
+        res = ac._classify_pass(primary_provider, clients, views, prompt, input_conf, screen=True)
         nearmap_tier = "naip_only"
     elif presence_only:
-        from enrichment.bucketing import rooftop_presence_confirmed
-
         if img is None and (skip_nearmap_fetch or not ac.NEARMAP_API_KEY):
             return {
                 "site_type": "no_imagery",
@@ -862,17 +874,7 @@ def _classify_site_imagery(  # noqa: C901
         if img is not None:
             if verbose:
                 progress.step("Gemini classify (NAIP rooftop presence)")
-            res, primary_model, escalation_model, escalation_reason_str = (
-                ac.classify_with_routing(
-                    primary_provider,
-                    clients,
-                    views,
-                    prompt,
-                    input_conf,
-                    escalate=False,
-                    screen=True,
-                )
-            )
+            res = ac._classify_pass(primary_provider, clients, views, prompt, input_conf, screen=True)
             nearmap_tier = "naip_only"
         else:
             res = {"site_type": "no_imagery", "site_confidence": 0}
@@ -894,16 +896,7 @@ def _classify_site_imagery(  # noqa: C901
                     progress.warn(f"Nearmap fetch failed: {exc}")
             if nearmap_views:
                 views = build_views(nearmap_views)
-                res, primary_model, escalation_model, escalation_reason_str = (
-                    ac.classify_with_routing(
-                        primary_provider,
-                        clients,
-                        views,
-                        prompt,
-                        input_conf,
-                        escalate=False,
-                    )
-                )
+                res = ac._classify_pass(primary_provider, clients, views, prompt, input_conf, screen=False)
                 nearmap_tier = nearmap_tier_for(nearmap_views)
             else:
                 nearmap_tier = "no_coverage"
@@ -938,16 +931,7 @@ def _classify_site_imagery(  # noqa: C901
         if verbose:
             progress.step("classify")
         views = build_views(nearmap_views)
-        res, primary_model, escalation_model, escalation_reason_str = (
-            ac.classify_with_routing(
-                primary_provider,
-                clients,
-                views,
-                prompt,
-                input_conf,
-                escalate=False,
-            )
-        )
+        res = ac._classify_pass(primary_provider, clients, views, prompt, input_conf, screen=False)
         nearmap_tier = "full" if nearmap_views else "naip_only"
 
     if verbose:
@@ -968,7 +952,6 @@ def _classify_site_imagery(  # noqa: C901
     )
     first_tier = str(nearmap_tier or "").strip().lower()
     second_nearmap = ""
-    from enrichment.bucketing import rooftop_presence_confirmed
 
     # A Vert-only tower lock buys no further pack, not even one at another point.
     if not (
@@ -1010,13 +993,8 @@ def _classify_site_imagery(  # noqa: C901
                 chip_dir=chip_dir,
                 site_id=site_id,
             )
-            other_res, _, _, _ = ac.classify_with_routing(
-                primary_provider,
-                clients,
-                other_views,
-                prompt,
-                input_conf,
-                escalate=False,
+            other_res = ac._classify_pass(
+                primary_provider, clients, other_views, prompt, input_conf, screen=False
             )
             if ac.scout_result_wins(res, other_res):
                 screen_keep = {
@@ -1193,13 +1171,8 @@ def _classify_site_imagery(  # noqa: C901
             if verbose:
                 progress.warn(f"wide Nearmap failed: {exc}")
         if wide_views:
-            wide_res, _, _, _ = ac.classify_with_routing(
-                stage_provider,
-                clients,
-                build_views(wide_views),
-                prompt,
-                input_conf,
-                escalate=False,
+            wide_res = ac._classify_pass(
+                stage_provider, clients, build_views(wide_views), prompt, input_conf, screen=False
             )
             adopt = not vert_scout or _scout_found_candidate(ac, wide_res)
             if adopt:
@@ -1237,14 +1210,7 @@ def _classify_site_imagery(  # noqa: C901
             views = build_views(
                 nearmap_views, naip_img=wide_img, chip_m=ac.NAIP_WIDE_CHIP_M
             )
-            wide_res, _, _, _ = ac.classify_with_routing(
-                stage_provider,
-                clients,
-                views,
-                prompt,
-                input_conf,
-                escalate=False,
-            )
+            wide_res = ac._classify_pass(stage_provider, clients, views, prompt, input_conf, screen=False)
             if ac.scout_result_wins(res, wide_res):
                 res = wide_res
                 img = wide_img
@@ -1367,14 +1333,7 @@ def _classify_site_imagery(  # noqa: C901
                         progress.warn(f"re-center Nearmap failed: {exc}")
                 if recenter_views:
                     views = build_views(recenter_views)
-                    check, _, _, _ = ac.classify_with_routing(
-                        stage_provider,
-                        clients,
-                        views,
-                        prompt,
-                        input_conf,
-                        escalate=False,
-                    )
+                    check = ac._classify_pass(stage_provider, clients, views, prompt, input_conf, screen=False)
                     ok = (
                         check.get("site_type") in ac._positive_site_types()
                         and check.get("cell_equipment") is True
@@ -1409,10 +1368,7 @@ def _classify_site_imagery(  # noqa: C901
     res["nearmap_tier"] = nearmap_tier
     res["nearmap_views"] = ",".join(nearmap_views) if nearmap_views else None
     res["classification_stage"] = classification_stage
-    res["gemini_pre_escalation_cell"] = res.get("cell_equipment")
-    res["gemini_pre_escalation_cell_conf"] = res.get("cell_equipment_confidence")
-    res["gemini_pre_escalation_evidence"] = res.get("cell_equipment_evidence")
-    res["gemini_pre_escalation_gear"] = res.get("cell_gear_kind")
+    _snapshot_gemini_call(res)
     from_wide_rescue = classification_stage in {
         "wide_aoi",
         "zoom",
@@ -1571,10 +1527,7 @@ def _classify_site_imagery(  # noqa: C901
                         or str(again.get("site_type") or "").lower() not in {"rooftop", "tower"}
                     ):
                         continue
-                    again["gemini_pre_escalation_cell"] = True
-                    again["gemini_pre_escalation_cell_conf"] = again.get("cell_equipment_confidence")
-                    again["gemini_pre_escalation_evidence"] = again.get("cell_equipment_evidence")
-                    again["gemini_pre_escalation_gear"] = again.get("cell_gear_kind")
+                    _snapshot_gemini_call(again)
                     again = ac.enforce_rooftop_cell_requires_box(again, views)
                     again_views, again_crop = ac.build_cell_confirm_views(again, confirm_base())
                     res, dual_again, cell_agree = ac.confirm_rooftop_cell_with_claude(
@@ -1640,20 +1593,15 @@ def _classify_site_imagery(  # noqa: C901
                 res["cell_models_agree"] = False
         res = ac.align_site_evidence_with_cell(res)
 
-    asset_lat = asset_lon = asset_offset_m = None
-    asset_coord_source = None
     box, box_view = res.get("asset_box_2d"), res.get("asset_view")
-    if box:
-        located = imagery.locate_asset_box_latlon(
-            lat=lat,
-            lon=lon,
-            box=box,
-            box_view=box_view,
-            naip_geo=naip_geo,
-            nearmap_aoi_m=nearmap_aoi_m,
-        )
-        if located:
-            asset_lat, asset_lon, asset_offset_m, asset_coord_source = located
+    asset_lat, asset_lon, asset_offset_m, asset_coord_source = _locate_asset_box(
+        box,
+        box_view,
+        lat=lat,
+        lon=lon,
+        naip_geo=naip_geo,
+        nearmap_aoi_m=nearmap_aoi_m,
+    )
 
     return {
         **(footprint.as_row() if footprint is not None else {}),

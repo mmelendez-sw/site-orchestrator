@@ -18,7 +18,6 @@ Optional: ``PULL_REPS`` (comma list of rep names), ``PULL_LIMIT``.
 from __future__ import annotations
 
 import collections
-import csv
 import os
 import sys
 from collections.abc import Iterable, Sequence
@@ -34,6 +33,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from enrichment.connectx_audit import site_acq_owner_id  # noqa: E402
+from enrichment.outputs import read_csv_rows, write_csv_rows  # noqa: E402
 from enrichment.stage_guard import QUALIFIED_REFUSAL, qualified_keys, site_key  # noqa: E402
 
 PULL_LEDGER_CSV = "pull_ledger.csv"
@@ -126,10 +126,11 @@ def select_candidates(
     """Untouched, not-yet-pulled sites; plus a Counter of why others were kept."""
     kept: collections.Counter = collections.Counter()
     out: list[PullCandidate] = []
+    pulled = {i[:15] for i in already_pulled}
     for rec in records:
         sf_id = rec["Id"]
         rep = str(rec.get("Owner__c") or "").strip()
-        if sf_id[:15] in {i[:15] for i in already_pulled}:
+        if sf_id[:15] in pulled:
             kept["already_pulled"] += 1
             continue
         if reps and rep.lower() not in reps:
@@ -154,11 +155,8 @@ def select_candidates(
     return out, kept
 
 
-def read_pull_ledger(path: Path) -> list[dict[str, str]]:
-    if not path.is_file():
-        return []
-    with path.open(newline="", encoding="utf-8-sig") as handle:
-        return list(csv.DictReader(handle))
+# The ledger is read by this module, reconcile_swaps and lanes; one CSV reader serves all three.
+read_pull_ledger = read_csv_rows
 
 
 def apply_pull(sf, candidates: Sequence[PullCandidate], *, pool_owner_id: str) -> list[dict]:
@@ -207,16 +205,6 @@ def apply_pull(sf, candidates: Sequence[PullCandidate], *, pool_owner_id: str) -
     return rows
 
 
-def _write(path: Path, rows: Iterable[dict], *, append: bool) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fresh = not append or not path.is_file()
-    with path.open("w" if fresh else "a", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(PULL_COLUMNS), extrasaction="ignore")
-        if fresh:
-            writer.writeheader()
-        writer.writerows(rows)
-
-
 def main() -> int:
     load_dotenv(ROOT / ".env")
     from salesforce.sf_client import SalesforceClient
@@ -261,13 +249,13 @@ def main() -> int:
         {**c.__dict__, "pulled_at": "", "status": "planned", "error": ""} for c in candidates
     ]
     plan_path = swaps_dir() / f"{stamp}_pull_plan.csv"
-    _write(plan_path, plan_rows, append=False)
+    write_csv_rows(plan_path, plan_rows, PULL_COLUMNS)
     print(f"plan → {plan_path}", flush=True)
     if not apply:
         print("dry run — set PULL_APPLY=1 to write", flush=True)
         return 0
     rows = apply_pull(sf, candidates, pool_owner_id=pool_owner_id)
-    _write(ledger_path, rows, append=True)
+    write_csv_rows(ledger_path, rows, PULL_COLUMNS, append=True)
     failed = sum(1 for r in rows if r["status"] == "failed")
     print(f"pulled {len(rows) - failed}, failed {failed} → {ledger_path}", flush=True)
     return 1 if failed else 0

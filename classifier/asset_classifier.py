@@ -492,14 +492,15 @@ def maybe_repair_rooftop_asset_box(
     normalize_model_result(repair)
 
     # Always absorb a usable repaired box.
-    if coerce_asset_box(repair.get("asset_box_2d")) and repair.get("asset_view"):
+    repaired_box = coerce_asset_box(repair.get("asset_box_2d"))
+    if repaired_box and repair.get("asset_view"):
         trial = dict(res)
         trial["asset_box_2d"] = repair.get("asset_box_2d")
         trial["asset_view"] = repair.get("asset_view")
         if rooftop_box_is_usable(trial, views) or rooftop_box_is_usable(
             trial, repair_views
         ):
-            res["asset_box_2d"] = coerce_asset_box(repair.get("asset_box_2d"))
+            res["asset_box_2d"] = repaired_box
             res["asset_view"] = repair.get("asset_view")
             if repair.get("cell_equipment") is True:
                 res["cell_equipment"] = True
@@ -601,8 +602,6 @@ def confirm_rooftop_cell_with_claude(  # noqa: C901
         pre_gear = res.get("gemini_pre_escalation_gear")
         if pre_conf is not None:
             res["cell_equipment_confidence"] = pre_conf
-        elif res.get("cell_equipment_confidence") is None:
-            pass
         if pre_ev:
             res["cell_equipment_evidence"] = (
                 f"{pre_ev} | Claude veto soft-kept (Nearmap+Gemini)"
@@ -1084,17 +1083,11 @@ def needs_flash_confirm(res: dict) -> bool:
     """Promote the NAIP lite screen to Flash for anything that is not a confident other.
 
     Low-confidence ``unclear`` stays on the screen result — Flash will not invent
-    a tower from a 0.1 chip.
+    a tower from a 0.1 chip. Positive calls always confirm; the other/unclear
+    rule is the same one the NAIP rescue uses.
     """
     site = str(res.get("site_type") or "").strip().lower()
-    if site in _positive_site_types():
-        return True
-    if site == "unclear":
-        conf = normalize_confidence(res.get("site_confidence"))
-        return conf is not None and conf >= TIER_CONF_MEDIUM
-    if site == "other":
-        return not confident_no_asset(res)
-    return False
+    return site in _positive_site_types() or needs_naip_rescue(res)
 
 
 def should_keep_claimed_gemini_tower(res: dict, *, from_wide_rescue: bool = False) -> bool:
@@ -1428,17 +1421,12 @@ def classify_site(provider: str, clients: dict,
                   prompt: str = CLASSIFICATION_PROMPT, retries: int | None = None,
                   scan: bool = False, claude_model: str | None = None,
                   gemini_model: str | None = None,
-                  trim_views: bool = True,
                   image_max_px: int | None = None) -> dict:
     """Classify one asset via Gemini or Claude using the same prompt.
 
     ``retries`` None: Gemini uses GEMINI_RETRIES (env), Claude its default 3.
     """
-    send_views = (
-        trim_views_for_model(views, max_px=image_max_px)
-        if trim_views
-        else list(views)
-    )
+    send_views = trim_views_for_model(views, max_px=image_max_px)
     if scan:
         claude_schema, gemini_schema = SCAN_SCHEMA, GEMINI_SCAN_SCHEMA
         tool_name = "scan_candidates"
@@ -1717,9 +1705,8 @@ def _classify_pass(
         )
         _step_done("Flash confirm", _brief_pass_result(res))
     res["input_confidence"] = normalize_input_confidence(input_confidence)
-    res = maybe_recheck_equipment(provider, clients, res, views, input_confidence)
-    res["input_confidence"] = normalize_input_confidence(input_confidence)
-    return res
+    # The recheck mutates and returns the same dict, so the stamp above still holds.
+    return maybe_recheck_equipment(provider, clients, res, views, input_confidence)
 
 
 def _osm_features(lat: float, lon: float) -> dict:
@@ -2053,31 +2040,6 @@ def run_zoom_stage(provider: str, clients: dict, asset_id: str,
         provider, clients, context + zoom_views, prompt=_active_zoom_prompt())
     res["classification_stage"] = "zoom"
     return res, len(zoom_views)
-
-
-def classify_with_routing(provider: str, clients: dict, views: list,
-                          prompt: str, input_confidence: str,
-                          *, escalate: bool = True, screen: bool = False
-                          ) -> tuple[dict, str, str | None, str | None]:
-    """Run primary classification; optionally escalate Gemini -> Claude.
-
-    Pass escalate=False for intermediate imagery stages so Gemini is fully
-    exhausted (NAIP/Nearmap/zoom) before a single final Claude call.
-    ``screen=True`` uses GEMINI_SCREEN_MODEL then Flash-confirm when needed.
-    """
-    primary_model = provider
-    res = _classify_pass(
-        provider, clients, views, prompt, input_confidence, screen=screen
-    )
-
-    escalation_model = None
-    escalation_reason_str = None
-    if (escalate and BIFURCATED_AI and not GEMINI_ONLY
-            and provider == "gemini"):
-        res, escalation_model, escalation_reason_str = maybe_escalate_to_claude(
-            res, clients, views, prompt, input_confidence, allow=True
-        )
-    return res, primary_model, escalation_model, escalation_reason_str
 
 
 def cheap_second_opinion_disagrees(

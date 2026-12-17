@@ -320,30 +320,20 @@ def build_pool_queue(sf_client, runs_root: Path) -> tuple[list[str], int, int]:
 
 
 def month_to_date_mb() -> float:
-    """Month-to-date Nearmap MB as the batches' own budget sees it.
+    """Month-to-date Nearmap MB for --stop-at-mb, plus NEARMAP_PRIOR_USE_MB.
 
-    Prefers the shared per-purchase ledger (all lanes, written as tiles are
-    bought: ``metrics.shared_month_to_date_nearmap_bytes``) or an
-    ``enrichment.budget`` helper when present; falls back to the per-site
-    usage ledger. Adds ``NEARMAP_PRIOR_USE_MB`` like the pipeline does.
+    Uses the shared per-purchase ledger, which sees every lane's tiles as they
+    are bought. The per-site usage ledger only records a site when it finishes,
+    so it is the fallback if the shared function is ever missing.
     """
     from enrichment import metrics
     from envutil import env_float
 
     prior = env_float("NEARMAP_PRIOR_USE_MB", 0)
-    try:
-        from enrichment import budget as shared  # type: ignore[attr-defined]
-    except ImportError:
-        shared = None
-    for module, name, scale in (
-        (shared, "month_to_date_mb", 1.0),
-        (shared, "month_to_date_bytes", 1.0 / MB),
-        (metrics, "shared_month_to_date_nearmap_bytes", 1.0 / MB),
-        (metrics, "month_to_date_nearmap_bytes", 1.0 / MB),
-    ):
-        fn = getattr(module, name, None) if module is not None else None
+    for name in ("shared_month_to_date_nearmap_bytes", "month_to_date_nearmap_bytes"):
+        fn = getattr(metrics, name, None)
         if callable(fn):
-            return float(fn()) * scale + prior
+            return float(fn()) / MB + prior
     return prior
 
 
@@ -442,7 +432,7 @@ def aggregate_status(plan: Sequence[Sequence[Batch]]) -> dict[str, Any]:
                 current = b.chunk
             if b.state in {"done", "failed", "killed"}:
                 finished += 1
-            if b.state == "queued" or b.state == "skipped":
+            if b.state in {"queued", "skipped"}:
                 continue
             rows = read_detail(b.run_dir)
             done_sites += len(rows)
@@ -632,14 +622,14 @@ class LaneRunner:
         self.stop_launching(reason)
         self._killing.set()
         with self._lock:
-            procs = list(self._procs.items())
-        for name, proc in procs:
+            procs = dict(self._procs)
+        for proc in procs.values():
             try:
                 proc.terminate()
             except Exception:  # noqa: BLE001 — already gone
                 pass
         deadline = time.monotonic() + grace_s
-        for name, proc in procs:
+        for proc in procs.values():
             try:
                 proc.wait(timeout=max(0.1, deadline - time.monotonic()))
             except Exception:  # noqa: BLE001
@@ -648,7 +638,7 @@ class LaneRunner:
                 except Exception:  # noqa: BLE001
                     pass
         if procs:
-            self.event(f"terminated {len(procs)} running batch(es): {[n for n, _ in procs]}")
+            self.event(f"terminated {len(procs)} running batch(es): {list(procs)}")
 
     def check(self) -> None:
         """Budget / coverage checks (call every few seconds)."""
@@ -743,14 +733,13 @@ class LaneRunner:
         )
         return status
 
-    def write_status(self, *, echo: bool = True) -> dict[str, Any]:
+    def write_status(self) -> dict[str, Any]:
         status = self.status()
         try:
             (self.lanes_dir / STATUS_JSON).write_text(json.dumps(status, indent=2), encoding="utf-8")
         except OSError:
             pass
-        if echo:
-            self.out(format_status(status))
+        self.out(format_status(status))
         return status
 
     def run(self, *, check_every_s: float = 30.0, status_every_s: float = 120.0,
@@ -872,7 +861,8 @@ def main(argv: Sequence[str] | None = None, *, launcher: Launcher = default_laun
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     runs_root = runs_dir()
     lanes_dir = runs_root / f"{stamp}_lanes_{name}"
-    suffix = run_suffix({**extra})
+    suffix = run_suffix(extra)
+    apply_on = _truthy(extra.get("APPLY", "1"))
     plan = build_plan(ids, lanes=lanes, batch=args.batch, runs_root=runs_root,
                       lanes_dir=lanes_dir, stamp=stamp, name=name, suffix=suffix)
 
@@ -919,7 +909,7 @@ def main(argv: Sequence[str] | None = None, *, launcher: Launcher = default_laun
         print(f"  stop at {args.stop_at_mb:g} MB month-to-date Nearmap (now {now_mb} MB)", flush=True)
     if args.stop_when_covered:
         print("  stop + flush when confirmed pool rooftops >= open owed rep slots", flush=True)
-    if not _truthy(extra.get("APPLY", "1")):
+    if not apply_on:
         print("  APPLY=0: dry-run batches, no flush", flush=True)
     if args.dry_run:
         print("dry run: nothing launched", flush=True)
@@ -928,7 +918,6 @@ def main(argv: Sequence[str] | None = None, *, launcher: Launcher = default_laun
     lanes_dir.mkdir(parents=True, exist_ok=True)
     (lanes_dir / PLAN_JSON).write_text(json.dumps(plan_doc, indent=2), encoding="utf-8")
     print(f"  lanes folder: {lanes_dir}", flush=True)
-    apply_on = _truthy(extra.get("APPLY", "1"))
     runner = LaneRunner(
         plan=plan,
         env_for=env_for,

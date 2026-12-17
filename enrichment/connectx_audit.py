@@ -189,12 +189,6 @@ def build_connectx_audit_query(
     )
 
 
-def query_connectx_audit_sites(client, **kwargs) -> list[dict[str, Any]]:
-    from enrichment.sf_ops import query_all
-
-    return query_all(client, build_connectx_audit_query(**kwargs))
-
-
 def _confirmed_reason(row: dict[str, Any]) -> str:
     """Name the imagery that carried a confirmation."""
     if lower_text(row.get("update_verified_site_source")) == "google map":
@@ -292,7 +286,7 @@ def stamp_audit_verdict(
         row["update_clear_holdout"] = True
     if verdict == VERDICT_CONFIRMED and confirmed_owner:
         row["update_owner_id"] = confirmed_owner
-    if holdout_owner.lower() == "keep" and verdict in {VERDICT_NO_ASSET, VERDICT_INCONCLUSIVE}:
+    if keep_books and verdict in {VERDICT_NO_ASSET, VERDICT_INCONCLUSIVE}:
         # AUDIT_HOLDOUT_OWNER=keep: leave unconfirmed sites in their owner's book,
         # untouched (no unqualify, no reassign, no holdout write).
         row["bucket"] = BUCKET_OTHER if lower_text(row.get("bucket")) == BUCKET_POTENTIAL_UPDATE else row.get("bucket")

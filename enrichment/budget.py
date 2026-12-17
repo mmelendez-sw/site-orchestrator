@@ -33,13 +33,6 @@ def prior_nearmap_bytes() -> int:
     return int(env_float("NEARMAP_PRIOR_USE_MB", 0) * _MB)
 
 
-def _int(value: Any) -> int:
-    try:
-        return max(0, int(float(value)))
-    except (TypeError, ValueError):
-        return 0
-
-
 def _run_key(rec: dict[str, Any]) -> str:
     run_id = str(rec.get("run_id") or "").strip()
     if run_id:
@@ -65,8 +58,8 @@ def budget_report(*, month: str | None = None, root: Path | None = None) -> dict
         rec for rec in metrics._read_jsonl(root / metrics.NEARMAP_USAGE_JSONL)
         if str(rec.get("at") or "")[:7] == month
     ]
-    legacy_bytes = sum(_int(rec.get("bytes")) for rec in usage if metrics.is_legacy_usage_row(rec))
-    purchase_bytes = sum(_int(rec.get("bytes")) for rec in purchases)
+    legacy_bytes = sum(metrics.ledger_bytes(rec.get("bytes")) for rec in usage if metrics.is_legacy_usage_row(rec))
+    purchase_bytes = sum(metrics.ledger_bytes(rec.get("bytes")) for rec in purchases)
     prior_bytes = prior_nearmap_bytes()
     limit_mb = env_float("NEARMAP_MONTHLY_BUDGET_MB", 1500)
     soft_pct = env_float("NEARMAP_BUDGET_SOFT_PCT", 90)
@@ -78,7 +71,7 @@ def budget_report(*, month: str | None = None, root: Path | None = None) -> dict
     by_run: dict[str, dict[str, Any]] = {}
     by_purpose: dict[str, int] = defaultdict(int)
     for rec in purchases:
-        nbytes = _int(rec.get("bytes"))
+        nbytes = metrics.ledger_bytes(rec.get("bytes"))
         at = str(rec.get("at") or "")
         by_day[at[:10]] += nbytes
         by_purpose[str(rec.get("purpose") or "?")] += nbytes
@@ -95,7 +88,7 @@ def budget_report(*, month: str | None = None, root: Path | None = None) -> dict
         "purchases_bytes": purchase_bytes,
         "legacy_usage_bytes": legacy_bytes,
         "prior_use_bytes": prior_bytes,
-        "usage_ledger_bytes": sum(_int(rec.get("bytes")) for rec in usage),
+        "usage_ledger_bytes": sum(metrics.ledger_bytes(rec.get("bytes")) for rec in usage),
         "limit_bytes": limit_bytes,
         "soft_stop_bytes": soft_bytes,
         "by_day": dict(sorted(by_day.items())),

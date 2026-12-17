@@ -426,12 +426,9 @@ def _effective_max_asset_offset_m() -> float:
     return MAX_ASSET_OFFSET_M + ASSET_OFFSET_LEEWAY_M
 
 
-def _asset_offset_too_far(
-    classified: dict[str, Any],
-    maximum: float | None = None,
-) -> float | None:
+def _asset_offset_too_far(classified: dict[str, Any]) -> float | None:
     """Return the offset when the model's asset sits beyond snap radius + leeway."""
-    limit = _effective_max_asset_offset_m() if maximum is None else maximum
+    limit = _effective_max_asset_offset_m()
     try:
         offset = float(classified.get("asset_offset_m"))
     except (TypeError, ValueError):
@@ -484,7 +481,7 @@ def imagery_bucket(classified_or_row: dict[str, Any]) -> str:
     has_oblique = bool(view_parts - {"Vert"})
     if has_oblique or tier == "full":
         return "nearmap_oblique"
-    if tier in {"vert_only"} or "Vert" in view_parts:
+    if tier == "vert_only" or "Vert" in view_parts:
         return "nearmap_vert"
     return "naip"
 
@@ -604,12 +601,11 @@ def bucket_classification(  # noqa: C901
         rooftop_certain = _rooftop_cell_certain(classified)
         if not rooftop_certain:
             # Imagery-only uses a higher cell-conf floor unless Gemini+Claude hard-agree.
-            if imagery_only and _dual_model_hard_agree(classified):
-                cell_min = MIN_ROOFTOP_CELL_CONFIDENCE
-            elif imagery_only:
-                cell_min = MIN_IMAGERY_ONLY_CELL_CONFIDENCE
-            else:
-                cell_min = MIN_ROOFTOP_CELL_CONFIDENCE
+            cell_min = (
+                MIN_IMAGERY_ONLY_CELL_CONFIDENCE
+                if imagery_only and not _dual_model_hard_agree(classified)
+                else MIN_ROOFTOP_CELL_CONFIDENCE
+            )
             # Both models converged on the same crop location (hard-agree) AND
             # drew a box: spatial corroboration justifies a lower floor.
             if _dual_model_hard_agree(classified) and _has_asset_box(classified):
@@ -638,22 +634,14 @@ def bucket_classification(  # noqa: C901
                 return _holdout(BUCKET_ROOFTOP, "rooftop_view_evidence_mismatch", classified)
         elif not _view_evidence_consistent(classified):
             return _holdout(BUCKET_ROOFTOP, "rooftop_view_evidence_mismatch", classified)
-        if far_offset is not None:
-            limit = _effective_max_asset_offset_m()
-            return _holdout(
-                BUCKET_ROOFTOP,
-                f"asset_offset_{far_offset:g}m_exceeds_{limit:g}m",
-                classified,
-            )
 
-    if (
-        site_type_raw == "tower"
-        and far_offset is not None
-        and imagery_only
-    ):
+    # A model box beyond the snap radius holds out rooftops, and towers only on
+    # imagery-only calls (a DB-backed tower keeps its FCC/TowerSource coordinates).
+    if far_offset is not None and (site_type_raw == "rooftop" or imagery_only):
         limit = _effective_max_asset_offset_m()
+        bucket = BUCKET_ROOFTOP if site_type_raw == "rooftop" else BUCKET_OTHER
         return _holdout(
-            BUCKET_OTHER,
+            bucket,
             f"asset_offset_{far_offset:g}m_exceeds_{limit:g}m",
             classified,
         )

@@ -202,6 +202,32 @@ def write_csv(path: Path, rows: Iterable[dict[str, Any]], columns: Sequence[str]
             writer.writerow({col: row.get(col, "") for col in columns})
 
 
+def read_csv_rows(path: Path) -> list[dict[str, str]]:
+    """Every row of a CSV written by a run or a reconcile; empty when the file is absent."""
+    if not path.is_file():
+        return []
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        return list(csv.DictReader(handle))
+
+
+def write_csv_rows(
+    path: Path,
+    rows: Iterable[dict[str, Any]],
+    columns: Sequence[str],
+    *,
+    append: bool = False,
+) -> None:
+    """Write rows under ``columns``. Appending to an existing file adds no second header,
+    so a ledger can grow across runs and still read back as one table."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = not append or not path.is_file()
+    with path.open("w" if fresh else "a", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(columns), extrasaction="ignore")
+        if fresh:
+            writer.writeheader()
+        writer.writerows(rows)
+
+
 class CsvAppender:
     """Append rows to a CSV as they finish (header once, flushed per row).
 
@@ -293,7 +319,7 @@ def holdout_ids_from_run_specs(specs: Sequence[str], *, runs_root: Path) -> list
             csv_paths.append(path)
         else:
             leftover.append(text)
-    for run_dir in expand_run_specs(leftover, runs_root=runs_root) if leftover else []:
+    for run_dir in expand_run_specs(leftover, runs_root=runs_root):
         holdout = run_dir / HOLDOUT_CSV
         if holdout.is_file():
             csv_paths.append(holdout)
@@ -328,36 +354,36 @@ def site_ids_from_run_specs(
         for stage in (DEFAULT_STAGE_FILTER if stages is None else stages)
         if str(stage).strip()
     }
-    run_dirs = expand_run_specs(specs, runs_root=runs_root)
-    applied: set[str] = set()
-    if skip_applied:
-        for run_dir in run_dirs:
-            path = run_dir / DETAIL_CSV
-            if not path.is_file():
-                continue
-            with path.open(newline="", encoding="utf-8") as handle:
-                for row in csv.DictReader(handle):
-                    status = str(row.get("sf_update_status") or "").strip().lower()
-                    if status != "updated":
-                        continue
-                    sf_id = str(row.get("Id") or row.get("sf_id") or "").strip()
-                    if sf_id:
-                        applied.add(sf_id)
-    seen: set[str] = set()
-    ordered: list[str] = []
-    for run_dir in run_dirs:
+    # Each detail CSV is parsed once; the skip set and the ordering pass both read this.
+    scanned: list[list[tuple[str, str, str]]] = []
+    for run_dir in expand_run_specs(specs, runs_root=runs_root):
         path = run_dir / DETAIL_CSV
         if not path.is_file():
             continue
         with path.open(newline="", encoding="utf-8") as handle:
-            for row in csv.DictReader(handle):
-                if stage_set:
-                    stage = str(row.get("Stage__c") or "").strip()
-                    if stage not in stage_set:
-                        continue
-                sf_id = str(row.get("Id") or row.get("sf_id") or "").strip()
-                if not sf_id or sf_id in seen or sf_id in applied:
-                    continue
-                seen.add(sf_id)
-                ordered.append(sf_id)
+            scanned.append(
+                [
+                    (
+                        str(row.get("Stage__c") or "").strip(),
+                        str(row.get("Id") or row.get("sf_id") or "").strip(),
+                        str(row.get("sf_update_status") or "").strip().lower(),
+                    )
+                    for row in csv.DictReader(handle)
+                ]
+            )
+    applied = (
+        {sf_id for rows in scanned for _stage, sf_id, status in rows if status == "updated" and sf_id}
+        if skip_applied
+        else set()
+    )
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for rows in scanned:
+        for stage, sf_id, _status in rows:
+            if stage_set and stage not in stage_set:
+                continue
+            if not sf_id or sf_id in seen or sf_id in applied:
+                continue
+            seen.add(sf_id)
+            ordered.append(sf_id)
     return ordered

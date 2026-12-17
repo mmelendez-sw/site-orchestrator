@@ -132,6 +132,8 @@ logger = logging.getLogger(__name__)
 _ALREADY_WRITTEN = frozenset(
     {"updated", "classified_only", "dequeued", "unqualified", "stamped", "duplicate_flagged"}
 )
+# Buckets whose rows are written to Salesforce as updates; other buckets start as sf_update_status "skipped".
+_SF_WRITE_BUCKETS = frozenset({BUCKET_POTENTIAL_UPDATE, BUCKET_AUDIT_UNQUALIFY, BUCKET_AUDIT_HOLDOUT})
 _SQL_ERROR_HOLDOUT = "sql_error"
 _NEARMAP_BUDGET_HOLDOUT = "nearmap_budget"
 # Transient holdouts stay in the Salesforce queue for a later run.
@@ -331,6 +333,11 @@ def _needs_sf_apply(row: dict[str, Any]) -> bool:
     return status not in _ALREADY_WRITTEN
 
 
+def _needs_apply_unless_transient(row: dict[str, Any]) -> bool:
+    """Unwritten, and not a transient holdout: those stay queued for a later run."""
+    return _needs_sf_apply(row) and str(row.get("holdout_reason") or "") not in _KEEP_QUEUED_HOLDOUTS
+
+
 _APPLY_LOG_COLUMNS = (
     "index",
     "Id",
@@ -356,28 +363,17 @@ def _collect_apply_rows(
     budget) were not really attempted and get nothing.
     ``leave_failures`` suppresses holdout dequeuing (pre-typed confirm-path sites).
     """
-    apply_rows = [
-        row
-        for row in detail_rows
-        if row.get("bucket") in {BUCKET_POTENTIAL_UPDATE, BUCKET_AUDIT_UNQUALIFY, BUCKET_AUDIT_HOLDOUT}
-        and _needs_sf_apply(row)
-    ]
+    apply_rows = [row for row in detail_rows if row.get("bucket") in _SF_WRITE_BUCKETS and _needs_sf_apply(row)]
     if not leave_failures and dequeue_holdouts and not db_only:
         apply_rows.extend(
             row
             for row in detail_rows
-            if row.get("bucket") != BUCKET_POTENTIAL_UPDATE
-            and _needs_sf_apply(row)
-            and str(row.get("holdout_reason") or "") not in _KEEP_QUEUED_HOLDOUTS
+            if row.get("bucket") != BUCKET_POTENTIAL_UPDATE and _needs_apply_unless_transient(row)
         )
     if attempted_field():
         chosen = {id(row) for row in apply_rows}
         for row in detail_rows:
-            if (
-                id(row) not in chosen
-                and _needs_sf_apply(row)
-                and str(row.get("holdout_reason") or "") not in _KEEP_QUEUED_HOLDOUTS
-            ):
+            if id(row) not in chosen and _needs_apply_unless_transient(row):
                 row["attempt_only"] = True
                 apply_rows.append(row)
     return apply_rows
@@ -563,10 +559,11 @@ def _write_summary_csvs(run_dir: Path, detail_rows: list[dict[str, Any]]) -> tup
     write_csv(run_dir / CANDIDATE_CSV, candidates, CANDIDATE_COLUMNS)
     write_csv(run_dir / HOLDOUT_CSV, holdouts, HOLDOUT_COLUMNS)
     review = []
+    chip_dir = str(run_dir / "chips")
     for row in detail_rows:
         reason = review_reason(row)
         if reason:
-            review.append({**row, "review_reason": reason, "chip_dir": str(run_dir / "chips")})
+            review.append({**row, "review_reason": reason, "chip_dir": chip_dir})
     write_csv(run_dir / REVIEW_CSV, review, REVIEW_COLUMNS)
     return len(candidates), len(holdouts)
 
@@ -745,6 +742,21 @@ def _prefetch_proximity(
     return {}
 
 
+def _pin_points(sites: list[dict[str, Any]]) -> dict[str, tuple[float, float]]:
+    """Salesforce pin per Id for the bulk evidence lookups.
+
+    A site without a usable pin is left out, so no lookup runs for Null Island
+    or a blank coordinate.
+    """
+    points: dict[str, tuple[float, float]] = {}
+    for site in sites:
+        coords = parse_sf_lat_lng(site)
+        sf_id = str(site.get("Id") or "")
+        if coords is not None and sf_id:
+            points[sf_id] = coords
+    return points
+
+
 def _prefetch_signals(
     sites: list[dict[str, Any]], sql_state: dict[str, Any], *, verbose: bool
 ) -> dict[str, dict[str, Any]]:
@@ -753,12 +765,7 @@ def _prefetch_signals(
 
     if not sites or not signals_enabled():
         return {}
-    points = {}
-    for site in sites:
-        coords = parse_sf_lat_lng(site)
-        sf_id = str(site.get("Id") or "")
-        if coords is not None and sf_id:
-            points[sf_id] = coords
+    points = _pin_points(sites)
     try:
         with progress.busy(f"evidence signals ({len(points)})") if not verbose else nullcontext():
             out = collect_signals_bulk(points, cursor=sql_state.get("cursor"))
@@ -779,12 +786,7 @@ def _prefetch_density(
     """Registered structures near each pin and its density tier (REGISTRY_DENSITY=0 skips)."""
     if not sites or sql_state.get("cursor") is None or not env_flag("REGISTRY_DENSITY", True):
         return {}
-    points = {}
-    for site in sites:
-        coords = parse_sf_lat_lng(site)
-        sf_id = str(site.get("Id") or "")
-        if coords is not None and sf_id:
-            points[sf_id] = coords
+    points = _pin_points(sites)
     try:
         counts = registry_density_bulk(sql_state["cursor"], points)
     except Exception as exc:  # noqa: BLE001 — density is optional context
@@ -874,9 +876,10 @@ def _stamp_address(base: dict[str, Any], geo, *, sf_lat, sf_lng, verbose):
 
 
 def _stamp_match(base: dict[str, Any], hit) -> None:
+    source = describe_match(hit)
     base.update(
         {
-            "match_source": describe_match(hit),
+            "match_source": source,
             "match_distance_m": round(hit.distance_m, 2),
             "match_selection_reason": hit.selection_reason or "",
             "match_candidate_count": hit.candidate_count if hit.candidate_count is not None else "",
@@ -884,10 +887,10 @@ def _stamp_match(base: dict[str, Any], hit) -> None:
             "match_record_id": hit.record_id or "",
             "match_asr_number": hit.asr_number or "",
             "match_asset_type": hit.asset_type or "",
-            "match_sources": getattr(hit, "sources", "") or describe_match(hit),
+            "match_sources": getattr(hit, "sources", "") or source,
             "classify_lat": hit.latitude,
             "classify_lng": hit.longitude,
-            "classify_coord_source": f"db:{describe_match(hit)}",
+            "classify_coord_source": f"db:{source}",
         }
     )
 
@@ -897,6 +900,10 @@ def naip_confirm_enabled() -> bool:
     return env_flag("NAIP_CONFIRM", False)
 
 
+# Registry update fields cleared when a site settles without a registry write (kept type, or unconfirmed NAIP).
+_REGISTRY_UPDATE_FIELDS = ("update_lat", "update_lng", "update_coord_source", "update_site_type")
+
+
 def _keep_existing_fields(base: dict[str, Any], site: dict[str, Any]) -> None:
     """Registry-only semantics for a typed site: verified only; type, pin and a
     filled source stay (mirrors _stamp_unique_db_update keep_existing)."""
@@ -904,7 +911,7 @@ def _keep_existing_fields(base: dict[str, Any], site: dict[str, Any]) -> None:
     if not existing_type:
         return
     base["site_type_kept"] = existing_type
-    for key in ("update_lat", "update_lng", "update_coord_source", "update_site_type"):
+    for key in _REGISTRY_UPDATE_FIELDS:
         base[key] = ""
     if str(site.get("Verified_Site_Source__c") or "").strip():
         base["update_verified_site_source"] = ""
@@ -929,8 +936,7 @@ def _settle_naip_confirm(prep: PreparedSite) -> None:
     base["naip_confirm"] = f"not_confirmed:{why}"
     base["bucket"] = BUCKET_OTHER
     base["holdout_reason"] = "db_only_no_unique_hit"
-    for key in ("update_lat", "update_lng", "update_coord_source", "update_site_type",
-                "update_verified_site", "update_verified_site_source"):
+    for key in (*_REGISTRY_UPDATE_FIELDS, "update_verified_site", "update_verified_site_source"):
         base[key] = ""
 
 
@@ -1067,15 +1073,15 @@ def _prepare_site(  # noqa: C901
         on_structure_m=DB_ONLY_ON_STRUCTURE_M if db_only else AUTO_SKIP_ON_STRUCTURE_M,
         allow_on_structure_cluster=not typed_rooftop,
     )
-    existing = {
-        "existing_site_type": str(site.get("Site_Type__c") or "").strip(),
-        "existing_source": str(site.get("Verified_Site_Source__c") or "").strip(),
-    }
     if db_only:
         prep.done = True
         if skip_reason is not None and hit is not None:
             if verbose:
                 progress.step(f"db-only unique hit ({skip_reason})")
+            existing = {
+                "existing_site_type": str(site.get("Site_Type__c") or "").strip(),
+                "existing_source": str(site.get("Verified_Site_Source__c") or "").strip(),
+            }
             _stamp_unique_db_update(
                 base, hit, base["classify_lat"], base["classify_lng"], keep_existing=True, **existing
             )
@@ -1365,14 +1371,15 @@ def _consistency_check(
     if agree:
         return {"consistency_check": "agree", "consistency_second": summary}
     site = str(classified.get("site_type") or "").strip().lower()
+    bucket = BUCKET_ROOFTOP if site == "rooftop" else BUCKET_OTHER
+    # A transient error (429, timeout, missing chips) stays queued for a retry
+    # rather than being decided as a disagreement.
     if second.get("error"):
-        # Transient (429, timeout, missing chips): stay queued for a retry
-        # rather than being decided as a disagreement.
-        held = _holdout(BUCKET_ROOFTOP if site == "rooftop" else BUCKET_OTHER, "classify_error", classified)
-        held.update({"consistency_check": "error", "consistency_second": summary})
-        return held
-    held = _holdout(BUCKET_ROOFTOP if site == "rooftop" else BUCKET_OTHER, "consistency_disagree", classified)
-    held.update({"consistency_check": "disagree", "consistency_second": summary})
+        reason, check = "classify_error", "error"
+    else:
+        reason, check = "consistency_disagree", "disagree"
+    held = _holdout(bucket, reason, classified)
+    held.update({"consistency_check": check, "consistency_second": summary})
     return held
 
 
@@ -1627,7 +1634,7 @@ def _stamp_unique_db_update(
     if keep_existing and existing_site_type:
         base["site_type_kept"] = existing_site_type
         base["naip_site_type"] = "rooftop" if existing_site_type == "Rooftop" else "tower"
-        for key in ("update_lat", "update_lng", "update_coord_source", "update_site_type"):
+        for key in _REGISTRY_UPDATE_FIELDS:
             base[key] = ""
         if existing_source:
             base["update_verified_site_source"] = ""
@@ -1653,7 +1660,6 @@ class _RunState:
         error_holdout: bool,
         sink: SiteSink | None,
         compact: bool,
-        decorate: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
         self.sf_client = sf_client
         self.run_dir = run_dir
@@ -1665,8 +1671,6 @@ class _RunState:
         self.error_holdout = error_holdout
         self.sink = sink
         self.compact = compact
-        # Per-mode verdict stamped before bucketing is final (ConnectX audit).
-        self.decorate = decorate
         self.detail_rows: list[dict[str, Any]] = []
         self.batch: list[dict[str, Any]] = []
         self.batch_size = apply_batch_size()
@@ -1707,17 +1711,11 @@ class _RunState:
             self.flush()
 
     def finish(self, row: dict[str, Any], *, elapsed_s: float) -> None:
-        if self.decorate is not None:
-            row = self.decorate(row)
         row["outcome_class"] = outcome_class(row)
         row.setdefault("sf_update_error", "")
         if not row.get("attempted_at"):
             row["attempted_at"] = utc_now_iso()
-        row["sf_update_status"] = (
-            "pending"
-            if row.get("bucket") in {BUCKET_POTENTIAL_UPDATE, BUCKET_AUDIT_UNQUALIFY, BUCKET_AUDIT_HOLDOUT}
-            else "skipped"
-        )
+        row["sf_update_status"] = "pending" if row.get("bucket") in _SF_WRITE_BUCKETS else "skipped"
         self.detail_rows.append(row)
         self.csv.append(row)
         record_nearmap_usage(self.run_dir.name, row)
@@ -2043,7 +2041,6 @@ def run_enrichment(  # noqa: C901
             error_holdout=not leave_failures,
             sink=sink,
             compact=workers > 1,
-            decorate=None,
         )
 
         prefetch_sites = [

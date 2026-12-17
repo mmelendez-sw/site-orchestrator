@@ -187,33 +187,23 @@ def _write_plan(
         for row in rows:
             sf_id = row["Id"]
             street, city, state, zip_code = _build_address(row)
+            result = coords.get(sf_id)
             if not street:
                 skipped += 1
-                writer.writerow({
-                    "sf_id": sf_id,
-                    "site_type": row.get("Site_Type__c", ""),
-                    "street": "", "city": city, "state": state, "zip": zip_code,
-                    "outcome": "address_missing", "lat": "", "lng": "",
-                })
-                continue
-            result = coords.get(sf_id)
-            if result is None:
+                outcome, lat, lng = "address_missing", "", ""
+            elif result is None:
                 no_match += 1
-                writer.writerow({
-                    "sf_id": sf_id,
-                    "site_type": row.get("Site_Type__c", ""),
-                    "street": street, "city": city, "state": state, "zip": zip_code,
-                    "outcome": "no_match", "lat": "", "lng": "",
-                })
+                outcome, lat, lng = "no_match", "", ""
             else:
                 matched += 1
+                outcome = "match"
                 lat, lng = result
-                writer.writerow({
-                    "sf_id": sf_id,
-                    "site_type": row.get("Site_Type__c", ""),
-                    "street": street, "city": city, "state": state, "zip": zip_code,
-                    "outcome": "match", "lat": lat, "lng": lng,
-                })
+            writer.writerow({
+                "sf_id": sf_id,
+                "site_type": row.get("Site_Type__c", ""),
+                "street": street, "city": city, "state": state, "zip": zip_code,
+                "outcome": outcome, "lat": lat, "lng": lng,
+            })
     return matched, no_match, skipped
 
 

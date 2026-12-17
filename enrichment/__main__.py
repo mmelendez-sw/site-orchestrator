@@ -118,16 +118,11 @@ from enrichment.sf_ops import (  # noqa: E402
     parse_site_type,
 )
 from enrichment.stage_guard import reject_qualified_stages  # noqa: E402
-from envutil import env_csv as _csv_env  # noqa: E402
-from envutil import env_flag  # noqa: E402
+from envutil import env_csv, env_flag  # noqa: E402
 from paths import ensure_data_layout, runs_dir  # noqa: E402
 from salesforce.sf_client import SalesforceClient  # noqa: E402
 
 _SQL_SKIP_SPEC = "sql"
-
-
-def _flag(name: str, default: str = "0") -> bool:
-    return env_flag(name, default)
 
 
 def skip_ids_from_specs(specs: list[str] | None) -> list[str]:
@@ -145,6 +140,12 @@ def skip_ids_from_specs(specs: list[str] | None) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
+def _exit_code(summary: dict) -> int:
+    """2 when any Salesforce write failed, else 0."""
+    failed = (summary.get("apply") or {}).get("failed", 0)
+    return 0 if not failed else 2
+
+
 def main() -> int:  # noqa: C901
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     for name in (
@@ -159,33 +160,33 @@ def main() -> int:  # noqa: C901
         logging.getLogger(name).setLevel(logging.WARNING)
 
     ensure_data_layout()
-    run_dir = Path(os.environ["RUN_DIR"]) if os.environ.get("RUN_DIR") else default_run_dir(
-        runs_dir()
-    )
+    runs_root = runs_dir()
+    run_dir_env = os.environ.get("RUN_DIR")
+    run_dir = Path(run_dir_env) if run_dir_env else default_run_dir(runs_root)
     limit_raw = (os.environ.get("LIMIT") or "").strip()
     print(f"  queue LIMIT: {limit_raw or 'none'} (from {LIMIT_SOURCE})", flush=True)
     offset_raw = (os.environ.get("OFFSET") or os.environ.get("QUEUE_OFFSET") or "").strip()
-    states = _csv_env("STATES")
+    states = env_csv("STATES")
     if states:
         states = [s.upper() for s in states]
-    stages = _csv_env("STAGES") or _csv_env("LEAD_STAGES")
+    stages = env_csv("STAGES") or env_csv("LEAD_STAGES")
     try:
         reject_qualified_stages(stages or [])
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
-    site_ids = _csv_env("IDS") or []
-    rerun_sites_from = _csv_env("RERUN_SITES_FROM")
+    site_ids = env_csv("IDS") or []
+    rerun_sites_from = env_csv("RERUN_SITES_FROM")
     if rerun_sites_from:
-        skip_applied = _flag("RERUN_SKIP_APPLIED", "1")
+        skip_applied = env_flag("RERUN_SKIP_APPLIED", "1")
         prior_ids = site_ids_from_run_specs(
             rerun_sites_from,
-            runs_root=runs_dir(),
+            runs_root=runs_root,
             skip_applied=skip_applied,
         )
         skipped = 0
         if skip_applied:
             skipped = len(
-                site_ids_from_run_specs(rerun_sites_from, runs_root=runs_dir())
+                site_ids_from_run_specs(rerun_sites_from, runs_root=runs_root)
             ) - len(prior_ids)
         print(
             f"  rerun sites from {', '.join(rerun_sites_from)}: {len(prior_ids)} id(s)"
@@ -197,23 +198,23 @@ def main() -> int:  # noqa: C901
             raise SystemExit(
                 "RERUN_SITES_FROM matched no Outreach - Verified Ids"
             )
-    rerun_from = _csv_env("RERUN_HOLDOUTS_FROM")
+    rerun_from = env_csv("RERUN_HOLDOUTS_FROM")
     if rerun_from:
-        holdout_ids = holdout_ids_from_run_specs(rerun_from, runs_root=runs_dir())
+        holdout_ids = holdout_ids_from_run_specs(rerun_from, runs_root=runs_root)
         print(
             f"  rerun holdouts from {', '.join(rerun_from)}: {len(holdout_ids)} id(s)",
             flush=True,
         )
         site_ids = list(dict.fromkeys([*site_ids, *holdout_ids]))
-    reuse_from = _csv_env("REUSE_CHIPS_FROM") or rerun_sites_from or rerun_from
+    reuse_from = env_csv("REUSE_CHIPS_FROM") or rerun_sites_from or rerun_from
     reuse_chips_dirs = None
     if reuse_from:
-        reuse_chips_dirs = resolve_reuse_chips_dirs(reuse_from, runs_root=runs_dir())
+        reuse_chips_dirs = resolve_reuse_chips_dirs(reuse_from, runs_root=runs_root)
         print(
             f"  reuse chips from {len(reuse_chips_dirs)} folder(s) (no Nearmap fetch)",
             flush=True,
         )
-    skip_from = _csv_env("SKIP_FROM")
+    skip_from = env_csv("SKIP_FROM")
     skip_ids = skip_ids_from_specs(skip_from)
     if skip_from:
         print(
@@ -225,13 +226,16 @@ def main() -> int:  # noqa: C901
     sf_client = SalesforceClient()
     print("  authenticated", flush=True)
 
-    db_only = _flag("DB_ONLY") or _flag("SKIP_CLASSIFY")
+    db_only = env_flag("DB_ONLY", "0") or env_flag("SKIP_CLASSIFY", "0")
     if db_only:
         print(
             "  DB_ONLY=1 — FCC/TowerSource unique hits only (no Nearmap/NAIP/LLM)",
             flush=True,
         )
     dequeue_default = "0" if db_only else "1"
+    apply = env_flag("APPLY", "1")
+    dequeue_holdouts = env_flag("DEQUEUE_HOLDOUTS", dequeue_default)
+    verbose = env_flag("VERBOSE", "0")
     # Owner and metro filters are off by default; set OWNERS /
     # METRO_CLASSIFICATION to scope a run.
     owners = parse_owners(os.environ.get("OWNERS"), default=None)
@@ -240,11 +244,9 @@ def main() -> int:  # noqa: C901
         default=None,
     )
     site_type = parse_site_type(os.environ.get("SITE_TYPE"), default=None)
-    metro_raw = os.environ.get("METRO_CLASSIFICATION")
-    metro_default = "none"
 
-    if _flag("APPLY_EXISTING"):
-        if not os.environ.get("RUN_DIR"):
+    if env_flag("APPLY_EXISTING", "0"):
+        if not run_dir_env:
             raise SystemExit(
                 "APPLY_EXISTING=1 requires RUN_DIR pointing at the paused run folder"
             )
@@ -252,14 +254,13 @@ def main() -> int:  # noqa: C901
         summary = apply_paused_run(
             sf_client=sf_client,
             run_dir=run_dir,
-            apply=_flag("APPLY", "1"),
+            apply=apply,
             db_only=db_only,
-            dequeue_holdouts=_flag("DEQUEUE_HOLDOUTS", dequeue_default),
-            verbose=_flag("VERBOSE"),
+            dequeue_holdouts=dequeue_holdouts,
+            verbose=verbose,
             max_sites=int(limit_raw) if limit_raw else None,
         )
-        failed = (summary.get("apply") or {}).get("failed", 0)
-        return 0 if not failed else 2
+        return _exit_code(summary)
 
     summary = run_enrichment(
         sf_client=sf_client,
@@ -275,17 +276,16 @@ def main() -> int:  # noqa: C901
         site_type=site_type,
         carrier_like=parse_carrier_like(os.environ.get("CARRIER_LIKE"), default=None),
         metro_classification=parse_metro_classification(
-            metro_raw, default=metro_default
+            os.environ.get("METRO_CLASSIFICATION"), default="none"
         ),
-        llm_classified=_flag("LLM_CLASSIFIED", "0"),
-        apply=_flag("APPLY", "1"),
-        dequeue_holdouts=_flag("DEQUEUE_HOLDOUTS", dequeue_default),
-        verbose=_flag("VERBOSE"),
+        llm_classified=env_flag("LLM_CLASSIFIED", "0"),
+        apply=apply,
+        dequeue_holdouts=dequeue_holdouts,
+        verbose=verbose,
         reuse_chips_dirs=reuse_chips_dirs,
         db_only=db_only,
     )
-    failed = (summary.get("apply") or {}).get("failed", 0)
-    return 0 if not failed else 2
+    return _exit_code(summary)
 
 
 if __name__ == "__main__":

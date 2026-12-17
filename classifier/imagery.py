@@ -367,22 +367,22 @@ def _session() -> requests.Session:
     return session
 
 
+# 504: a gateway time-out on the West oblique ended a 2026-11-03 site's
+# escalation one side short.
+_NEARMAP_RETRY_STATUSES = frozenset({429, 502, 503, 504})
+_NEARMAP_ATTEMPTS = 3
+
+
 def _nearmap_get(url: str) -> requests.Response:
     """GET with header auth (keeps the API key out of logged URLs) and a
-    short retry on rate-limit/transient errors."""
-    import time
-
-    for attempt in range(3):
+    short retry on rate-limit/transient errors. Returns the last response."""
+    for attempt in range(_NEARMAP_ATTEMPTS):
         resp = _session().get(
             url, headers={"Authorization": f"Apikey {nearmap_api_key()}"},
             timeout=60)
-        # 504: a gateway time-out on the West oblique ended a 2026-11-03 site's
-        # escalation one side short.
-        if resp.status_code in (429, 502, 503, 504) and attempt < 2:
-            time.sleep(2 * (attempt + 1))
-            continue
-        return resp
-    return resp
+        if resp.status_code not in _NEARMAP_RETRY_STATUSES or attempt == _NEARMAP_ATTEMPTS - 1:
+            return resp
+        time.sleep(2 * (attempt + 1))
 
 
 def nearmap_point_coverage(
@@ -649,7 +649,7 @@ class NearmapBudget:
         if reset:
             self._purchased.clear()
         for rec in rows:
-            month, nbytes = str(rec.get("at") or "")[:7], _ledger_int(rec.get("bytes"))
+            month, nbytes = str(rec.get("at") or "")[:7], metrics.ledger_bytes(rec.get("bytes"))
             self._purchased[month] = self._purchased.get(month, 0) + nbytes
             if rec.get("proc") == self.proc:
                 self._own_unread[month] = max(0, self._own_unread.get(month, 0) - nbytes)
@@ -658,7 +658,7 @@ class NearmapBudget:
             self._legacy.clear()
             self._usage_all.clear()
         for rec in rows:
-            month, nbytes = str(rec.get("at") or "")[:7], _ledger_int(rec.get("bytes"))
+            month, nbytes = str(rec.get("at") or "")[:7], metrics.ledger_bytes(rec.get("bytes"))
             self._usage_all[month] = self._usage_all.get(month, 0) + nbytes
             if metrics.is_legacy_usage_row(rec):
                 self._legacy[month] = self._legacy.get(month, 0) + nbytes
@@ -763,13 +763,6 @@ class NearmapBudget:
         )
 
 
-def _ledger_int(value: Any) -> int:
-    try:
-        return max(0, int(float(value)))
-    except (TypeError, ValueError):
-        return 0
-
-
 BUDGET = NearmapBudget.from_env()
 
 
@@ -790,15 +783,16 @@ def _stitch_view(lat: float, lon: float, chip_m: float, view: str,
         tiles = list(pool.map(
             lambda xy: _fetch_tile(view, zoom, xy[0], xy[1], capture_date, cache_only), coords
         ))
+    fresh = [data for data, cached in tiles if data and not cached]
+    billed = sum(len(data) for data in fresh)
     meter = _current_meter()
-    billed = meter.record(purpose, tiles) if meter is not None else sum(
-        len(data) for data, cached in tiles if data and not cached
-    )
+    if meter is not None:
+        meter.record(purpose, tiles)
     BUDGET.add(
         billed,
         purpose=purpose,
         site_id=meter.site_id if meter is not None else None,
-        tiles=sum(1 for data, cached in tiles if data and not cached),
+        tiles=len(fresh),
     )
 
     got_any = False
