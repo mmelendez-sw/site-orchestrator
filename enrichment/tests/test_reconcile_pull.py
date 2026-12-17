@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
+from enrichment import reconcile_pull
 from enrichment.constants import SITE_ACQ_TEAM_OWNER_ID as POOL
+from enrichment.outputs import read_csv_rows, write_csv_rows
 from enrichment.reconcile_pull import (
     PullCandidate,
     apply_pull,
@@ -162,10 +170,6 @@ class FillFromLedgerTests(unittest.TestCase):
                          {"owed": 1, "filled": 0, "planned": 0, "open": 1})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class BridgeStockTests(unittest.TestCase):
     def test_audit_stock_is_preferred_over_bridge(self):
         losses = [Loss("J1", JEREMY, "Jeremy Scott", "NY", "pull"),
@@ -195,3 +199,89 @@ class BridgeStockTests(unittest.TestCase):
                  Stock("A_OV", "NY")]
         _losses, kept, _notes = filter_live(SF(), [], stock, POOL)
         self.assertEqual([s.site_id for s in kept], ["B_OV"])
+
+
+class _MainSF:
+    """Salesforce stand-in for reconcile_pull.main(): the candidate query returns ``records``,
+    the User lookup returns the non-rep users, nothing is Qualified, and PATCH refuses ``fail``."""
+
+    def __init__(self, records, *, fail=()):
+        self.records = records
+        self.fail = set(fail)
+        self.patches: list[dict] = []
+
+    def query_all(self, soql):
+        if soql.startswith("SELECT Id, Name, OwnerId"):
+            return {"records": self.records}
+        if "FROM User" in soql:
+            return {"records": [{"Id": MATT}, {"Id": AUTO}]}
+        return {"records": []}  # rep history, and the Qualified guard
+
+    def restful(self, path, method, json):
+        self.patches.append(json)
+        results = []
+        for rec in json["records"]:
+            ok = rec["id"] not in self.fail
+            results.append({"success": ok, "errors": [] if ok else [{"statusCode": "X", "message": "nope"}]})
+        return results
+
+
+class PullMainTests(unittest.TestCase):
+    """main(): the plan file, the apply writes and the ledger, with Salesforce and .env stubbed."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = tmp.name
+        self.swaps = Path(self.data) / "swaps"
+
+    def _main(self, sf, **env):
+        # clear=True: a shell or .env value for the owner, reps or limits cannot change the run.
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"SITE_ORCHESTRATOR_DATA": self.data, **env}, clear=True), \
+                mock.patch.object(reconcile_pull, "load_dotenv"), \
+                mock.patch("salesforce.sf_client.SalesforceClient", return_value=mock.Mock(sf=sf)), \
+                contextlib.redirect_stdout(out):
+            rc = reconcile_pull.main()
+        return rc, out.getvalue()
+
+    def _only(self, pattern):
+        found = sorted(self.swaps.glob(pattern))
+        self.assertEqual(len(found), 1, msg=pattern)
+        return found[0]
+
+    def test_dry_run_writes_the_plan_and_nothing_else(self):
+        sf = _MainSF([_rec("A"), _rec("B")])
+        rc, text = self._main(sf)
+        self.assertEqual(rc, 0)
+        self.assertIn("dry run", text)
+        self.assertEqual(sf.patches, [])
+        plan = self._only("*_pull_plan.csv")
+        self.assertEqual(plan.read_text(encoding="utf-8").splitlines()[0],
+                         ",".join(reconcile_pull.PULL_COLUMNS))
+        self.assertEqual([(r["site_id"], r["status"]) for r in read_csv_rows(plan)],
+                         [("A", "planned"), ("B", "planned")])
+        self.assertFalse((self.swaps / reconcile_pull.PULL_LEDGER_CSV).exists())
+
+    def test_apply_appends_to_the_ledger_once_and_skips_pulled_sites(self):
+        # A was pulled on an earlier run; B moves to the pool; Salesforce refuses FAIL.
+        ledger = self.swaps / reconcile_pull.PULL_LEDGER_CSV
+        write_csv_rows(ledger, [{"pulled_at": "2026-12-01T09:00:00", "site_id": "A", "name": "site A",
+                                 "rep_owner_id": JEREMY, "rep_name": "Jeremy Scott", "state": "CO",
+                                 "assigned_on": "2026-09-22", "status": "applied", "error": ""}],
+                       reconcile_pull.PULL_COLUMNS)
+        sf = _MainSF([_rec("A"), _rec("B"), _rec("FAIL")], fail={"FAIL"})
+        rc, text = self._main(sf, PULL_APPLY="1")
+        self.assertEqual(rc, 1)
+        self.assertEqual([r["id"] for r in sf.patches[0]["records"]], ["B", "FAIL"])
+        self.assertEqual(sf.patches[0]["records"][0]["OwnerId"], POOL)
+        rows = read_csv_rows(ledger)
+        self.assertEqual([(r["site_id"], r["status"]) for r in rows],
+                         [("A", "applied"), ("B", "applied"), ("FAIL", "failed")])
+        self.assertEqual(rows[2]["error"], "X: nope")
+        self.assertEqual(ledger.read_text(encoding="utf-8").count("pulled_at,"), 1)
+        self.assertIn("pulled 1, failed 1", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

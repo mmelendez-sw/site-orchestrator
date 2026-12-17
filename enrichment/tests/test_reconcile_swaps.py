@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import os
+import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
+from enrichment import reconcile_pull, reconcile_swaps
 from enrichment.constants import SITE_ACQ_TEAM_OWNER_ID as POOL
+from enrichment.outputs import read_csv_rows, write_csv_rows
 from enrichment.reconcile_swaps import (
     Loss,
     Stock,
@@ -133,6 +140,113 @@ class LiveCheckTests(unittest.TestCase):
               "Site_Assignment_Date__c": "2026-10-08"}],
         )
         self.assertEqual(plan[0]["status"], "applied")
+
+
+class _SwapMainSF:
+    """Salesforce stand-in for reconcile_swaps.main(): live owner/stage/type by Id, the
+    active-user check, no Qualified sites, and a PATCH that refuses the ``fail`` ids."""
+
+    def __init__(self, sites, *, active, fail=()):
+        self.sites = sites
+        self.active = set(active)
+        self.fail = set(fail)
+        self.patches: list[dict] = []
+
+    def query_all(self, soql):
+        ids = [p.strip().strip("'") for p in soql.split("IN (", 1)[1].split(")", 1)[0].split(",")]
+        if "FROM User" in soql:
+            return {"records": [{"Id": i} for i in ids if i in self.active]}
+        if "AND Stage__c" in soql:  # the Qualified guard
+            return {"records": []}
+        return {"records": [dict(self.sites[i], Id=i) for i in ids if i in self.sites]}
+
+    def restful(self, path, method, json):
+        self.patches.append(json)
+        results = []
+        for rec in json["records"]:
+            ok = rec["id"] not in self.fail
+            results.append({"success": ok, "errors": [] if ok else [{"statusCode": "X", "message": "nope"}]})
+        return results
+
+
+SWAP_SITES = {
+    "L1": {"OwnerId": POOL, "Stage__c": "New/Unreviewed"},
+    "L2": {"OwnerId": POOL, "Stage__c": "New/Unreviewed"},
+    "S1": {"OwnerId": POOL, "Stage__c": "New/Unreviewed", "Site_Type__c": "Rooftop"},
+    "S2": {"OwnerId": POOL, "Stage__c": "New/Unreviewed", "Site_Type__c": "Rooftop"},
+}
+STOCK_ROWS = [
+    _row(Id="S1", OwnerId=POOL, Site_State__c="co", audit_verdict="confirmed",
+         update_site_type="Rooftop", sf_update_status="updated"),
+    _row(Id="S2", OwnerId=POOL, Site_State__c="ny", audit_verdict="confirmed",
+         update_site_type="Rooftop", sf_update_status="updated"),
+]
+
+
+class SwapMainTests(unittest.TestCase):
+    """main(): owed slots from the pull ledger, stock from a stubbed audit, writes to a fake Salesforce."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = tmp.name
+        self.swaps = Path(self.data) / "swaps"
+        # Two sites a pull moved to the pool, both owed back to the same rep.
+        write_csv_rows(self.swaps / reconcile_pull.PULL_LEDGER_CSV, [
+            {"site_id": "L1", "rep_owner_id": REP, "rep_name": "Jeremy Scott", "state": "CO", "status": "applied"},
+            {"site_id": "L2", "rep_owner_id": REP, "rep_name": "Jeremy Scott", "state": "NY", "status": "applied"},
+        ], reconcile_pull.PULL_COLUMNS)
+
+    def _main(self, sf, **env):
+        # clear=True: a shell or .env value for the owner, reps or bridge cannot change the run.
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"SITE_ORCHESTRATOR_DATA": self.data, **env}, clear=True), \
+                mock.patch.object(reconcile_swaps, "load_dotenv"), \
+                mock.patch.object(reconcile_swaps, "iter_audit_rows", return_value=STOCK_ROWS), \
+                mock.patch("salesforce.sf_client.SalesforceClient", return_value=mock.Mock(sf=sf)), \
+                contextlib.redirect_stdout(out):
+            rc = reconcile_swaps.main()
+        return rc, out.getvalue()
+
+    def _only(self, pattern):
+        found = sorted(self.swaps.glob(pattern))
+        self.assertEqual(len(found), 1, msg=pattern)
+        return found[0]
+
+    def test_dry_run_writes_only_the_plan(self):
+        sf = _SwapMainSF(SWAP_SITES, active=[REP])
+        rc, text = self._main(sf)
+        self.assertEqual(rc, 0)
+        self.assertIn("dry run", text)
+        self.assertEqual(sf.patches, [])
+        plan = read_csv_rows(self._only("*_swap_plan.csv"))
+        self.assertEqual([(r["lost_id"], r["replacement_id"], r["status"]) for r in plan],
+                         [("L1", "S1", "planned"), ("L2", "S2", "planned")])
+        self.assertFalse((self.swaps / reconcile_swaps.LEDGER_CSV).exists())
+
+    def test_apply_appends_fills_once_and_reports_refusals(self):
+        # An earlier fill is already in the ledger; Salesforce refuses S2.
+        write_csv_rows(self.swaps / reconcile_swaps.LEDGER_CSV, [
+            {"swapped_at": "2026-10-01T09:00:00", "source": "pull", "lost_id": "OLD",
+             "rep_owner_id": REP, "rep_name": "Jeremy Scott", "lost_state": "CO",
+             "replacement_id": "OLDSTOCK", "replacement_state": "CO", "stock_source": "audit",
+             "match": "same_state", "status": "applied", "error": ""},
+        ], reconcile_swaps.LEDGER_COLUMNS)
+        sf = _SwapMainSF(SWAP_SITES, active=[REP], fail={"S2"})
+        rc, text = self._main(sf, SWAP_APPLY="1")
+        self.assertEqual(rc, 1)
+        self.assertEqual([r["id"] for r in sf.patches[0]["records"]], ["S1", "S2"])
+        self.assertEqual(sf.patches[0]["records"][0]["OwnerId"], REP)
+        ledger = self.swaps / reconcile_swaps.LEDGER_CSV
+        rows = read_csv_rows(ledger)
+        self.assertEqual([(r["lost_id"], r["replacement_id"], r["status"]) for r in rows],
+                         [("OLD", "OLDSTOCK", "applied"), ("L1", "S1", "applied"), ("L2", "S2", "failed")])
+        self.assertEqual(rows[2]["error"], "X: nope")
+        self.assertEqual(ledger.read_text(encoding="utf-8").count("swapped_at,"), 1)
+        self.assertIn("applied 1, failed 1", text)
+        # The plan file records the outcome each row reached.
+        plan = read_csv_rows(self._only("*_swap_plan.csv"))
+        self.assertEqual([r["status"] for r in plan], ["applied", "failed"])
 
 
 if __name__ == "__main__":

@@ -146,6 +146,23 @@ class EntryCharacterization(unittest.TestCase):
         resolve.assert_called_once_with(["2026-10-01"], runs_root=runs_root)
         self.assertEqual(kw["reuse_chips_dirs"], ["chips"])
 
+    def test_rerun_holdouts_from_adds_holdout_ids_and_dedupes_against_ids(self):
+        calls = []
+
+        def fake_holdout_ids(specs, *, runs_root):
+            calls.append((tuple(specs), Path(runs_root)))
+            return ["H1", "H2"]
+
+        with mock.patch.object(entry, "holdout_ids_from_run_specs", side_effect=fake_holdout_ids), \
+                mock.patch.object(entry, "resolve_reuse_chips_dirs", return_value=["chips"]) as resolve:
+            _rc, text = self._main({"RERUN_HOLDOUTS_FROM": "2026-10-01", "IDS": "A, H1"})
+        runs_root = Path(self.data) / "runs"
+        self.assertEqual(calls, [(("2026-10-01",), runs_root)])
+        self.assertIn("rerun holdouts from 2026-10-01: 2 id(s)", text)
+        kw = self.run.call_args.kwargs
+        self.assertEqual(kw["site_ids"], ["A", "H1", "H2"])
+        resolve.assert_called_once_with(["2026-10-01"], runs_root=runs_root)
+
 
 class SkipIdsCharacterization(unittest.TestCase):
     def test_no_specs_skip_nothing(self):
