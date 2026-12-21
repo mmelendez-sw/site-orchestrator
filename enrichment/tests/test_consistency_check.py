@@ -135,6 +135,58 @@ class ConsistencyCheckTests(unittest.TestCase):
         self.assertEqual([c.get("min_oblique_sides", 0) for c in calls], [0, 1])
         self.assertEqual(out["bucket"], "potential_update")
 
+    def _tower_lock_then_second_pass(self, *, vert_lock, second_gear):
+        # A new tower locked at gear confidence 0.82, then the re-check of the same
+        # chips. 0.82 is below the 0.85 bypass, so a re-check that sees no gear can
+        # hold the lock out. The first result carries vert_first_lock as naip_classify
+        # writes it: "1" for a Vert-only lock, "0" otherwise.
+        calls = []
+
+        def classify_fn(**kw):
+            calls.append(kw)
+            first = len(calls) == 1
+            return {
+                "site_type": "tower",
+                "nearmap_views": "Vert",
+                "site_confidence": 0.9,
+                "cell_equipment": True if first else second_gear,
+                "cell_equipment_confidence": 0.82,
+                "dual_model_resolution": "gemini_strong_solo",
+                "vert_first_lock": "1" if first and vert_lock else "0",
+            }
+
+        prep = pipeline.PreparedSite(
+            base={"Id": "a0Z1", "classify_lat": 40.0, "classify_lng": -74.0,
+                  "pin_address_offset_m": "", "pin_address_mismatch": False},
+            site={}, hit=None, sf_lat=40.0, sf_lng=-74.0,
+        )
+        buckets = [
+            {"bucket": "potential_update", "holdout_reason": "", "update_site_type": "Monopole"},
+            {"bucket": "other_or_else", "holdout_reason": "tower_no_cell_equipment", "update_site_type": ""},
+        ]
+        env = {"CONFIRM_CONSISTENCY": "1", "AUDIT_RETRY_INCONCLUSIVE": "0", "CONSISTENCY_BUYS_SIDES": "1"}
+        with patch.dict("os.environ", env), patch.object(pipeline, "_bucket", side_effect=buckets):
+            out = pipeline._classify_prepared(
+                prep, classify_fn=classify_fn, chip_dir="C:/tmp/chips", verbose=False,
+                cluster_cache=None, reuse_chips_dirs=None,
+            )
+        return out, calls
+
+    def test_a_vert_tower_lock_is_re_checked_and_buys_no_side(self):
+        # The Vert-only lock is final for buying: the re-check reads the saved chips and
+        # buys nothing. Below the 0.85 bypass the re-check is still a second look, so a
+        # disagreement holds the lock out, and no further side is bought for it.
+        out, calls = self._tower_lock_then_second_pass(vert_lock=True, second_gear=False)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[1]["consistency_pass"])
+        self.assertEqual(out["holdout_reason"], "consistency_disagree")
+
+    def test_the_same_re_check_without_the_vert_lock_attempts_one_more_side(self):
+        # The control: without the Vert flag the same disagreement tries one more side.
+        out, calls = self._tower_lock_then_second_pass(vert_lock=False, second_gear=False)
+        self.assertEqual([c.get("min_oblique_sides", 0) for c in calls], [0, 0, 1])
+        self.assertEqual(out["holdout_reason"], "consistency_disagree")
+
 
 class SecondPassAgreesTests(unittest.TestCase):
     """Unit tests for the _second_pass_agrees bypass logic."""
